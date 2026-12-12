@@ -4,7 +4,11 @@ const fs = require('fs');
 const path = require('path');
 const { isHdlFile, isVhdlFile } = require('./hdlIndex');
 const settingsStore = require('./settingsStore');
-const { normalizeLanguageStandards } = require('./languageStandards');
+const {
+  normalizeLanguageStandards,
+  detectFileLanguage,
+  isValidStandardForLanguage
+} = require('./languageStandards');
 
 const CONFIG_FILENAME = '.rtl-studio.json';
 
@@ -243,6 +247,120 @@ class RtlProjectManager {
     return proj.languageStandards;
   }
 
+  /** Return raw library-level language standard overrides for `libName` on the active project. */
+  getLibraryLanguageStandards(libName) {
+    const proj = this.getActiveProject();
+    const lib = proj && (proj.libraries || []).find(l => l.name === libName);
+    return (lib && lib.languageStandards && typeof lib.languageStandards === 'object')
+      ? { ...lib.languageStandards }
+      : {};
+  }
+
+  /** Set (or clear when value is empty) a library-level language standard override. */
+  setLibraryLanguageStandard(libName, langKey, value) {
+    const proj = this.getActiveProject();
+    const lib = proj && (proj.libraries || []).find(l => l.name === libName);
+    if (!lib || !langKey) return null;
+    if (!lib.languageStandards || typeof lib.languageStandards !== 'object') {
+      lib.languageStandards = {};
+    }
+    if (!value) {
+      delete lib.languageStandards[langKey];
+      if (Object.keys(lib.languageStandards).length === 0) delete lib.languageStandards;
+    } else if (isValidStandardForLanguage(langKey, value)) {
+      lib.languageStandards[langKey] = value;
+    }
+    this.save();
+    this._emit();
+    return this.getEffectiveLanguageStandardsForLibrary(libName);
+  }
+
+  /** Return the per-file language standard override string, or '' if inherited. */
+  getFileLanguageOverride(libName, fileRelOrAbs) {
+    const proj = this.getActiveProject();
+    const lib = proj && (proj.libraries || []).find(l => l.name === libName);
+    if (!lib || !lib.fileLanguageStandards) return '';
+    const rel = toPosixRel(this.workspaceRoot, resolveFromRoot(this.workspaceRoot, fileRelOrAbs));
+    return lib.fileLanguageStandards[fileRelOrAbs] || lib.fileLanguageStandards[rel] || '';
+  }
+
+  /** Set (or clear when value is empty) a per-file language standard override inside a library. */
+  setFileLanguageOverride(libName, fileRelOrAbs, value) {
+    const proj = this.getActiveProject();
+    const lib = proj && (proj.libraries || []).find(l => l.name === libName);
+    if (!lib || !fileRelOrAbs) return '';
+    const rel = lib.files.includes(fileRelOrAbs)
+      ? fileRelOrAbs
+      : toPosixRel(this.workspaceRoot, resolveFromRoot(this.workspaceRoot, fileRelOrAbs));
+    const langKey = detectFileLanguage(rel);
+    if (!lib.fileLanguageStandards || typeof lib.fileLanguageStandards !== 'object') {
+      lib.fileLanguageStandards = {};
+    }
+    if (!value) {
+      delete lib.fileLanguageStandards[rel];
+      delete lib.fileLanguageStandards[fileRelOrAbs];
+      if (Object.keys(lib.fileLanguageStandards).length === 0) delete lib.fileLanguageStandards;
+    } else if (langKey && isValidStandardForLanguage(langKey, value)) {
+      lib.fileLanguageStandards[rel] = value;
+    }
+    this.save();
+    this._emit();
+    return this.getFileLanguageOverride(libName, rel);
+  }
+
+  /** Find the library containing `filePath` in the active project, if any. */
+  getLibraryForFile(filePath) {
+    const proj = this.getActiveProject();
+    if (!proj || !filePath) return null;
+    const absTarget = path.resolve(filePath);
+    for (const lib of proj.libraries || []) {
+      for (const rel of lib.files || []) {
+        if (resolveFromRoot(this.workspaceRoot, rel) === absTarget) {
+          return { library: lib, relPath: rel };
+        }
+      }
+    }
+    return null;
+  }
+
+  /** Effective language standards for a library: project defaults + library overrides. */
+  getEffectiveLanguageStandardsForLibrary(libName) {
+    const projStds = this.getLanguageStandards();
+    const libOverrides = this.getLibraryLanguageStandards(libName);
+    return normalizeLanguageStandards({ ...projStds, ...libOverrides });
+  }
+
+  /**
+   * Effective language standards for a specific file:
+   *   file override > library override > project default.
+   */
+  getEffectiveLanguageStandardsForFile(filePath, libName) {
+    let lib = null;
+    let relPath = '';
+    const proj = this.getActiveProject();
+    if (libName && proj) {
+      lib = (proj.libraries || []).find(l => l.name === libName) || null;
+      if (lib && filePath) relPath = toPosixRel(this.workspaceRoot, resolveFromRoot(this.workspaceRoot, filePath));
+    } else if (filePath) {
+      const found = this.getLibraryForFile(filePath);
+      if (found) {
+        lib = found.library;
+        relPath = found.relPath;
+      }
+    }
+    const base = lib
+      ? this.getEffectiveLanguageStandardsForLibrary(lib.name)
+      : this.getLanguageStandards();
+    const langKey = detectFileLanguage(filePath || relPath);
+    if (lib && langKey) {
+      const fileOverride = this.getFileLanguageOverride(lib.name, relPath || filePath);
+      if (fileOverride && isValidStandardForLanguage(langKey, fileOverride)) {
+        return normalizeLanguageStandards({ ...base, [langKey]: fileOverride });
+      }
+    }
+    return base;
+  }
+
   addProject(name, type = 'Generic Project') {
     const clean = (name || '').trim();
     if (!clean) return null;
@@ -258,7 +376,7 @@ class RtlProjectManager {
       topModule: '',
       languageStandards: normalizeLanguageStandards(),
       sourceFolders: [],
-      libraries: [{ name: 'rtl', files: [] }]
+      libraries: []
     };
     this.projects.push(proj);
     this.activeProjectName = clean;
@@ -311,19 +429,23 @@ class RtlProjectManager {
     if (!proj || !folderPath) return [];
     const absFolder = path.resolve(folderPath);
     const relFolder = toPosixRel(this.workspaceRoot, absFolder);
+    if (!Array.isArray(proj.sourceFolders)) proj.sourceFolders = [];
     if (!proj.sourceFolders.includes(relFolder)) {
       proj.sourceFolders.push(relFolder);
     }
-    const libName = (libraryName || path.basename(absFolder) || 'work').trim();
-    const lib = this.addLibrary(libName);
-    const found = scanHdlFiles(absFolder);
+    const found = scanHdlFiles(absFolder, 10);
     const added = [];
-    for (const f of found) {
-      const rel = toPosixRel(this.workspaceRoot, f);
-      if (!lib.files.includes(rel)) {
-        lib.files.push(rel);
-        added.push(f);
+    if (libraryName && String(libraryName).trim()) {
+      const lib = this.addLibrary(String(libraryName).trim());
+      for (const f of found) {
+        const rel = toPosixRel(this.workspaceRoot, f);
+        if (!lib.files.includes(rel)) {
+          lib.files.push(rel);
+          added.push(f);
+        }
       }
+    } else {
+      added.push(...found);
     }
     if (!this.watchers.some(w => w.path === relFolder)) {
       this.watchers.push({ path: relFolder, kind: 'folder' });
@@ -333,10 +455,61 @@ class RtlProjectManager {
     return added;
   }
 
+  /** Add multiple RTL Source Folders to the active project (subfolders included automatically). */
+  addSourceFolders(folderPaths) {
+    const proj = this.getActiveProject();
+    if (!proj || !Array.isArray(folderPaths)) return [];
+    if (!Array.isArray(proj.sourceFolders)) proj.sourceFolders = [];
+    const added = [];
+    for (const fp of folderPaths) {
+      if (!fp) continue;
+      const absFolder = path.resolve(fp);
+      const relFolder = toPosixRel(this.workspaceRoot, absFolder);
+      if (!proj.sourceFolders.includes(relFolder)) {
+        proj.sourceFolders.push(relFolder);
+      }
+      if (!this.watchers.some(w => w.path === relFolder)) {
+        this.watchers.push({ path: relFolder, kind: 'folder' });
+      }
+      added.push(...scanHdlFiles(absFolder, 10));
+    }
+    this.save();
+    this._emit();
+    return Array.from(new Set(added)).sort();
+  }
+
+  /** True if `filePath` is inside one of the active project's RTL Source Folders (including subfolders). */
+  isFileInProjectSourceFolders(filePath) {
+    if (!filePath) return false;
+    const folders = this.getResolvedSourceFolders();
+    if (folders.length === 0) return false;
+    const absFile = path.resolve(filePath);
+    for (const sf of folders) {
+      if (!sf.absPath) continue;
+      const absDir = path.resolve(sf.absPath);
+      if (absFile === absDir || absFile.startsWith(absDir + path.sep)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Recursively collect all HDL files under the active project's RTL Source Folders. */
+  getProjectSourceFiles() {
+    const seen = new Set();
+    for (const sf of this.getResolvedSourceFolders()) {
+      if (!sf.absPath || !fs.existsSync(sf.absPath)) continue;
+      for (const f of scanHdlFiles(sf.absPath, 10)) {
+        seen.add(path.resolve(f));
+      }
+    }
+    return Array.from(seen).sort();
+  }
+
   removeSourceFolder(folderRelOrAbs) {
     const proj = this.getActiveProject();
     if (!proj) return;
-    proj.sourceFolders = proj.sourceFolders.filter(f => f !== folderRelOrAbs);
+    proj.sourceFolders = (proj.sourceFolders || []).filter(f => f !== folderRelOrAbs);
     this.watchers = this.watchers.filter(w => w.path !== folderRelOrAbs);
     this.save();
     this._emit();
@@ -364,7 +537,14 @@ class RtlProjectManager {
     if (!proj) return;
     const lib = proj.libraries.find(l => l.name === libName);
     if (!lib) return;
-    lib.files = lib.files.filter(f => f !== fileRelOrAbs && resolveFromRoot(this.workspaceRoot, f) !== path.resolve(fileRelOrAbs));
+    const absTarget = resolveFromRoot(this.workspaceRoot, fileRelOrAbs);
+    lib.files = lib.files.filter(f => f !== fileRelOrAbs && resolveFromRoot(this.workspaceRoot, f) !== absTarget);
+    if (lib.fileLanguageStandards) {
+      delete lib.fileLanguageStandards[fileRelOrAbs];
+      const rel = toPosixRel(this.workspaceRoot, absTarget);
+      delete lib.fileLanguageStandards[rel];
+      if (Object.keys(lib.fileLanguageStandards).length === 0) delete lib.fileLanguageStandards;
+    }
     this.save();
     this._emit();
   }

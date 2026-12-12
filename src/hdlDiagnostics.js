@@ -79,7 +79,7 @@ class HdlDiagnosticsManager {
     if (isExplicitPath && !fs.existsSync(slangPath)) return;
 
     const { files, projectRoot } = collectProjectFiles(filePath);
-    const standards = this.getLanguageStandards();
+    const standards = this.getLanguageStandards(filePath);
     // slang has no `--no-color` flag (color is opt-in via `--color-diagnostics`);
     // passing an unknown option makes it exit before parsing, so diagnostics vanish.
     const args = [
@@ -158,7 +158,7 @@ class HdlDiagnosticsManager {
       files = [absFile];
     }
 
-    const standards = this.getLanguageStandards();
+    const standards = this.getLanguageStandards(filePath);
     const args = ['-s', ghdlStdFlag(standards), '-fsynopsys', ...files];
 
     this.onStart(`Compiling ${path.basename(filePath)} with ghdl…`);

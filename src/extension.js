@@ -19,7 +19,11 @@ const {
   SYSTEMVERILOG_STANDARDS,
   VHDL_STANDARDS,
   ghdlStdFlag,
-  slangStdArgs
+  slangStdArgs,
+  detectFileLanguage,
+  detectLibraryLanguages,
+  getStandardsForLanguage,
+  formatSingleStandard
 } = require('./languageStandards');
 const { checkForUpdates } = require('./autoUpdater');
 const {
@@ -472,7 +476,7 @@ async function loadAndRenderModule(context, targetFile, topModule, mode = 'push'
         topModule: modName,
         logger: activeLogger,
         toolchain: getToolchain(),
-        languageStandards: activeProjectManager ? activeProjectManager.getLanguageStandards() : undefined
+        languageStandards: activeProjectManager ? activeProjectManager.getEffectiveLanguageStandardsForFile(targetFile) : undefined
       });
       graphCache.set(graph.moduleName, graph);
     } catch (err) {
@@ -580,7 +584,7 @@ function activate(context) {
   const testbenchesProvider = new TestbenchesTreeProvider(projectManager, hdlIndex);
   const tbOutputProvider = new TestbenchOutputTreeProvider(projectManager);
   const diagManager = new HdlDiagnosticsManager(getYosysPath, {
-    getLanguageStandards: () => projectManager.getLanguageStandards(),
+    getLanguageStandards: (filePath) => projectManager.getEffectiveLanguageStandardsForFile(filePath),
     onStart: (msg) => setStatusBusy(msg),
     onEnd: () => setStatusReady(hdlIndex),
     logger
@@ -831,24 +835,123 @@ function activate(context) {
       const name = await vscode.window.showInputBox({ prompt: 'New RTL Project Name', placeHolder: 'e.g. mdp3_orderbook' });
       if (name) { projectManager.addProject(name); }
     }),
-    vscode.commands.registerCommand('rtlStudio.selectProject', (name) => {
-      if (name) { projectManager.setActiveProject(name); runBackgroundIndex(); }
+    vscode.commands.registerCommand('rtlStudio.selectProject', async (nameOrNode) => {
+      const name = typeof nameOrNode === 'string'
+        ? nameOrNode
+        : (nameOrNode && nameOrNode.projectName);
+      if (!name) return;
+      projectManager.setActiveProject(name);
+      graphCache.clear();
+      logger.info(`Activated project: ${name}`);
+      await runBackgroundIndex();
+      configProvider.refresh();
     }),
     vscode.commands.registerCommand('rtlStudio.removeProject', (node) => {
       if (node && node.projectName) projectManager.removeProject(node.projectName);
     }),
     vscode.commands.registerCommand('rtlStudio.addSourceFolder', async () => {
-      const picked = await vscode.window.showOpenDialog({ canSelectFolders: true, canSelectFiles: false, canSelectMany: false, openLabel: 'Add RTL Source Folder' });
-      if (!picked || !picked[0]) return;
-      const folderPath = picked[0].fsPath;
-      const defaultLib = path.basename(folderPath) || 'rtl';
-      const libName = await vscode.window.showInputBox({ prompt: 'Assign files in this folder to Library:', value: defaultLib });
-      if (!libName) return;
-      projectManager.addSourceFolder(folderPath, libName);
+      const picked = await vscode.window.showOpenDialog({
+        canSelectFolders: true,
+        canSelectFiles: false,
+        canSelectMany: true,
+        openLabel: 'Add RTL Source Folder(s)'
+      });
+      if (!picked || !picked.length) return;
+      projectManager.addSourceFolders(picked.map(u => u.fsPath));
       await runBackgroundIndex();
     }),
-    vscode.commands.registerCommand('rtlStudio.removeSourceFolder', (node) => {
-      if (node && node.folderPath) projectManager.removeSourceFolder(node.folderPath);
+    vscode.commands.registerCommand('rtlStudio.removeSourceFolder', async (node) => {
+      if (node && node.folderPath) {
+        projectManager.removeSourceFolder(node.folderPath);
+        hierarchyProvider.refresh();
+      }
+    }),
+    vscode.commands.registerCommand('rtlStudio.configureLibraryLanguage', async (node) => {
+      const libName = node && node.libraryName;
+      if (!libName) return;
+      const proj = projectManager.getActiveProject();
+      const lib = proj && (proj.libraries || []).find(l => l.name === libName);
+      if (!lib) return;
+
+      const detected = detectLibraryLanguages(lib.files || []);
+      const candidateLangs = detected.length > 0 ? detected : ['verilog', 'systemVerilog', 'vhdl'];
+      let langKey = candidateLangs.length === 1 ? candidateLangs[0] : '';
+
+      const projDefaults = projectManager.getLanguageStandards();
+      const libOverrides = projectManager.getLibraryLanguageStandards(libName);
+
+      if (!langKey) {
+        const langPick = await vscode.window.showQuickPick(
+          candidateLangs.map(k => {
+            const info = getStandardsForLanguage(k);
+            const cur = libOverrides[k]
+              ? `${formatSingleStandard(k, libOverrides[k])} (library)`
+              : `${formatSingleStandard(k, projDefaults[k])} (project default)`;
+            return { label: `${info.displayName} Standard`, description: cur, key: k };
+          }),
+          { placeHolder: `Select language standard to configure for library '${libName}'` }
+        );
+        if (!langPick) return;
+        langKey = langPick.key;
+      }
+
+      const info = getStandardsForLanguage(langKey);
+      if (!info) return;
+      const currentOverride = libOverrides[langKey] || '';
+      const inheritedLabel = formatSingleStandard(langKey, projDefaults[langKey]);
+      const items = [
+        {
+          label: `$(reply) Inherit from Project (${inheritedLabel})`,
+          description: !currentOverride ? '(current)' : '',
+          value: ''
+        },
+        ...info.list.map(o => ({
+          label: o.label,
+          description: o.value === currentOverride ? '(current)' : '',
+          value: o.value
+        }))
+      ];
+      const stdPick = await vscode.window.showQuickPick(items, {
+        placeHolder: `Select ${info.displayName} standard for library '${libName}'`
+      });
+      if (!stdPick) return;
+      projectManager.setLibraryLanguageStandard(libName, langKey, stdPick.value);
+      const eff = projectManager.getEffectiveLanguageStandardsForLibrary(libName);
+      onLanguageStandardsChanged(eff);
+      logger.info(`Library '${libName}' ${info.displayName} standard set to ${stdPick.value || 'inherit (' + projDefaults[langKey] + ')'}`);
+    }),
+    vscode.commands.registerCommand('rtlStudio.configureFileLanguage', async (node) => {
+      if (!node || !node.libraryName || !(node.relPath || node.file)) return;
+      const fileRef = node.relPath || node.file;
+      const langKey = detectFileLanguage(node.file || node.relPath);
+      const info = getStandardsForLanguage(langKey);
+      if (!info) {
+        vscode.window.showInformationMessage(`Unsupported HDL file type: ${path.basename(fileRef)}`);
+        return;
+      }
+      const libEffective = projectManager.getEffectiveLanguageStandardsForLibrary(node.libraryName);
+      const currentOverride = projectManager.getFileLanguageOverride(node.libraryName, fileRef);
+      const inheritedLabel = formatSingleStandard(langKey, libEffective[langKey]);
+      const items = [
+        {
+          label: `$(reply) Inherit from Library '${node.libraryName}' (${inheritedLabel})`,
+          description: !currentOverride ? '(current)' : '',
+          value: ''
+        },
+        ...info.list.map(o => ({
+          label: o.label,
+          description: o.value === currentOverride ? '(current)' : '',
+          value: o.value
+        }))
+      ];
+      const stdPick = await vscode.window.showQuickPick(items, {
+        placeHolder: `Select ${info.displayName} standard for ${path.basename(fileRef)}`
+      });
+      if (!stdPick) return;
+      projectManager.setFileLanguageOverride(node.libraryName, fileRef, stdPick.value);
+      const eff = projectManager.getEffectiveLanguageStandardsForFile(node.file || fileRef, node.libraryName);
+      onLanguageStandardsChanged(eff);
+      logger.info(`File '${fileRef}' (${node.libraryName}) ${info.displayName} standard set to ${stdPick.value || 'inherit (' + libEffective[langKey] + ')'}`);
     }),
     vscode.commands.registerCommand('rtlStudio.addLibrary', async () => {
       const name = await vscode.window.showInputBox({ prompt: 'New HDL Library Name', placeHolder: 'e.g. rtl, tb, ip_core, work' });
@@ -934,9 +1037,15 @@ function activate(context) {
           return 2;
         };
         allFiles.sort((a, b) => rankFile(a) - rankFile(b) || a.localeCompare(b));
-        const standards = projectManager.getLanguageStandards();
+        const standards = projectManager.getEffectiveLanguageStandardsForFile(node.file);
         const args = node.isVhdl
-          ? ['-s', ghdlStdFlag(standards), '-fsynopsys', ...allFiles]
+          ? (() => {
+              const libInfo = projectManager.getLibraryForFile(node.file);
+              const workArg = libInfo && libInfo.library && libInfo.library.name
+                ? [`--work=${libInfo.library.name}`]
+                : [];
+              return ['-s', ghdlStdFlag(standards), ...workArg, '-fsynopsys', ...allFiles];
+            })()
           : [...slangStdArgs(allFiles, standards), '--timescale', '1ns/1ps', '--allow-use-before-declare', '--top', tbName, ...allFiles];
         const runCwd = primaryRoot || path.dirname(node.file);
         logger.cmd(tool, args, runCwd);

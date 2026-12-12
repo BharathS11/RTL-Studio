@@ -95,12 +95,43 @@ class HdlHierarchyProvider {
   }
 
   /**
-   * Return all indexed modules/entities with a flag indicating whether each is a natural root.
+   * True if `filePath` belongs to the active project's RTL Source Folders.
+   * When no projectManager is attached (standalone index tests), all indexed files are allowed.
+   */
+  _isFileAllowed(filePath) {
+    if (!this.projectManager || typeof this.projectManager.isFileInProjectSourceFolders !== 'function') {
+      return true;
+    }
+    if (typeof this.projectManager.getActiveProject === 'function' && !this.projectManager.getActiveProject()) {
+      return false;
+    }
+    return this.projectManager.isFileInProjectSourceFolders(filePath);
+  }
+
+  _hasConfiguredSourceFolders() {
+    if (!this.projectManager || typeof this.projectManager.getResolvedSourceFolders !== 'function') {
+      return true;
+    }
+    return this.projectManager.getResolvedSourceFolders().length > 0;
+  }
+
+  _getProjectDesignUnitsAndInsts() {
+    const allSyms = this.index.getAllSymbols();
+    const designUnits = allSyms.filter(
+      s => (s.kind === 'module' || s.kind === 'entity') && this._isFileAllowed(s.file)
+    );
+    const insts = this.index.getAllInstantiations().filter(
+      inst => this._isFileAllowed(inst.parentFile)
+    );
+    return { designUnits, insts };
+  }
+
+  /**
+   * Return all indexed modules/entities in the active project's RTL Source Folders
+   * with a flag indicating whether each is a natural root.
    */
   getSearchableUnits() {
-    const allSyms = this.index.getAllSymbols();
-    const designUnits = allSyms.filter(s => s.kind === 'module' || s.kind === 'entity');
-    const insts = this.index.getAllInstantiations();
+    const { designUnits, insts } = this._getProjectDesignUnitsAndInsts();
     const instantiatedTypes = new Set();
     for (const inst of insts) {
       instantiatedTypes.add(inst.childType);
@@ -121,16 +152,28 @@ class HdlHierarchyProvider {
   }
 
   getChildren(element) {
-    const allSyms = this.index.getAllSymbols();
-    const designUnits = allSyms.filter(
-      s => s.kind === 'module' || s.kind === 'entity'
-    );
+    if (!element && !this._hasConfiguredSourceFolders()) {
+      const prompt = new vscode.TreeItem(
+        'No RTL Source Folders configured',
+        vscode.TreeItemCollapsibleState.None
+      );
+      prompt.description = 'Add source folder';
+      prompt.tooltip = 'Add one or more RTL Source Folders to the active project to populate the Hierarchy view.';
+      prompt.iconPath = new vscode.ThemeIcon('new-folder');
+      prompt.contextValue = 'emptyHierarchyPrompt';
+      prompt.command = {
+        command: 'rtlStudio.addSourceFolder',
+        title: 'Add RTL Source Folder'
+      };
+      return [prompt];
+    }
+
+    const { designUnits, insts } = this._getProjectDesignUnitsAndInsts();
     const unitByName = new Map();
     for (const u of designUnits) {
       unitByName.set(u.isVhdl ? u.name.toLowerCase() : u.name, u);
     }
 
-    const insts = this.index.getAllInstantiations();
     const childrenOf = new Map(); // parentName -> [inst]
     const instantiatedTypes = new Set();
 

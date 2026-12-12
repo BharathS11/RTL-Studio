@@ -104,16 +104,77 @@ function slangStdArgs(files, standards) {
 /** Compact display summary for sidebar tree items (e.g. "VHDL-2008 · SV-2017 · V-2005"). */
 function formatStandardsSummary(standards) {
   const norm = normalizeLanguageStandards(standards);
-  const vhdlYear = norm.vhdl === '87' ? '1987'
-    : norm.vhdl === '93' ? '1993'
-    : norm.vhdl === '93c' ? '1993c'
-    : norm.vhdl === '00' ? '2000'
-    : norm.vhdl === '02' ? '2002'
-    : norm.vhdl === '19' ? '2019'
-    : '2008';
-  const svYear = norm.systemVerilog.replace(/^1800-/, '');
-  const vYear = norm.verilog.replace(/^1364-/, '');
-  return `VHDL-${vhdlYear} · SV-${svYear} · V-${vYear}`;
+  return `${formatSingleStandard('vhdl', norm.vhdl)} · ${formatSingleStandard('systemVerilog', norm.systemVerilog)} · ${formatSingleStandard('verilog', norm.verilog)}`;
+}
+
+const VERILOG_ONLY_EXTS = new Set(['.v', '.vh', '.vl']);
+const VHDL_ONLY_EXTS = new Set(['.vhd', '.vhdl', '.vho', '.vht']);
+
+/**
+ * Detect the HDL language key for a file based on its extension.
+ * Returns `'verilog'`, `'systemVerilog'`, `'vhdl'`, or `null`.
+ */
+function detectFileLanguage(filePath) {
+  const ext = path.extname(String(filePath || '')).toLowerCase();
+  if (VHDL_ONLY_EXTS.has(ext)) return 'vhdl';
+  if (SV_ONLY_EXTS.has(ext)) return 'systemVerilog';
+  if (VERILOG_ONLY_EXTS.has(ext)) return 'verilog';
+  return null;
+}
+
+/**
+ * Return the unique language keys present across a list of file paths,
+ * ordered consistently (`verilog`, `systemVerilog`, `vhdl`).
+ */
+function detectLibraryLanguages(files) {
+  const seen = new Set();
+  for (const f of files || []) {
+    const lang = detectFileLanguage(f);
+    if (lang) seen.add(lang);
+  }
+  return ['verilog', 'systemVerilog', 'vhdl'].filter(k => seen.has(k));
+}
+
+/** Return the option list and human display name for a language key. */
+function getStandardsForLanguage(langKey) {
+  if (langKey === 'verilog') {
+    return { list: VERILOG_STANDARDS, displayName: 'Verilog' };
+  }
+  if (langKey === 'systemVerilog') {
+    return { list: SYSTEMVERILOG_STANDARDS, displayName: 'SystemVerilog' };
+  }
+  if (langKey === 'vhdl') {
+    return { list: VHDL_STANDARDS, displayName: 'VHDL' };
+  }
+  return null;
+}
+
+/** True if `value` is a supported standard for `langKey`. */
+function isValidStandardForLanguage(langKey, value) {
+  const info = getStandardsForLanguage(langKey);
+  return Boolean(info && isValidOption(info.list, value));
+}
+
+/** Format a single language standard as a compact badge (e.g. "V-2001", "SV-2023", "VHDL-2008"). */
+function formatSingleStandard(langKey, value) {
+  if (!value) return '';
+  if (langKey === 'vhdl') {
+    const vhdlYear = value === '87' ? '1987'
+      : value === '93' ? '1993'
+      : value === '93c' ? '1993c'
+      : value === '00' ? '2000'
+      : value === '02' ? '2002'
+      : value === '19' ? '2019'
+      : '2008';
+    return `VHDL-${vhdlYear}`;
+  }
+  if (langKey === 'systemVerilog') {
+    return `SV-${String(value).replace(/^1800-/, '')}`;
+  }
+  if (langKey === 'verilog') {
+    return `V-${String(value).replace(/^1364-/, '')}`;
+  }
+  return String(value);
 }
 
 module.exports = {
@@ -126,5 +187,10 @@ module.exports = {
   ghdlStdFlag,
   slangStdValue,
   slangStdArgs,
-  formatStandardsSummary
+  formatStandardsSummary,
+  detectFileLanguage,
+  detectLibraryLanguages,
+  getStandardsForLanguage,
+  isValidStandardForLanguage,
+  formatSingleStandard
 };

@@ -11,7 +11,9 @@ const {
   VERILOG_STANDARDS,
   SYSTEMVERILOG_STANDARDS,
   VHDL_STANDARDS,
-  formatStandardsSummary
+  formatStandardsSummary,
+  detectFileLanguage,
+  formatSingleStandard
 } = require('./languageStandards');
 
 // ---------------------------------------------------------------------------
@@ -31,19 +33,13 @@ class ProjectsTreeProvider {
     return this.pm.projects.map(p => {
       const isActive = active && p.name === active.name;
       const item = new vscode.TreeItem(p.name, vscode.TreeItemCollapsibleState.None);
-      item.description = p.type || 'Generic Project';
-      item.tooltip = `${p.name} (${p.type}) — ${p.libraries.length} libraries, ${(p.sourceFolders || []).length} source folders`;
-      item.iconPath = new vscode.ThemeIcon(
-        isActive ? 'folder-active' : 'folder',
-        isActive ? new vscode.ThemeColor('charts.green') : undefined
-      );
+      item.description = isActive ? 'Active' : (p.type || 'Generic Project');
+      item.tooltip = `${p.name} (${isActive ? 'Active' : 'Inactive'}) — ${(p.sourceFolders || []).length} source folders, ${(p.libraries || []).length} libraries${isActive ? '' : '. Click the ✓ button to activate this project.'}`;
+      item.iconPath = isActive
+        ? new vscode.ThemeIcon('pass-filled', new vscode.ThemeColor('charts.green'))
+        : new vscode.ThemeIcon('folder');
       item.contextValue = isActive ? 'activeProject' : 'inactiveProject';
       item.projectName = p.name;
-      item.command = {
-        command: 'rtlStudio.selectProject',
-        title: 'Select Project',
-        arguments: [p.name]
-      };
       return item;
     });
   }
@@ -77,7 +73,7 @@ class FilesLibrariesTreeProvider {
       stdItem.description = typeof this.pm.getLanguageStandards === 'function'
         ? formatStandardsSummary(this.pm.getLanguageStandards())
         : '';
-      stdItem.tooltip = 'Click to configure Verilog, SystemVerilog, and VHDL standards for this project';
+      stdItem.tooltip = 'Click to configure project default Verilog, SystemVerilog, and VHDL standards';
       stdItem.iconPath = new vscode.ThemeIcon('settings-gear');
       stdItem.command = {
         command: 'rtlStudio.configureLanguageStandards',
@@ -107,7 +103,18 @@ class FilesLibrariesTreeProvider {
         libItem.nodeKind = 'library';
         libItem.libraryName = lib.name;
         libItem.contextValue = 'hdlLibrary';
-        libItem.description = `${lib.files.length} files`;
+        const libOverrides = typeof this.pm.getLibraryLanguageStandards === 'function'
+          ? this.pm.getLibraryLanguageStandards(lib.name)
+          : {};
+        const overrideBadges = Object.entries(libOverrides)
+          .map(([k, v]) => formatSingleStandard(k, v))
+          .filter(Boolean);
+        libItem.description = overrideBadges.length > 0
+          ? `${lib.files.length} files · ${overrideBadges.join(', ')}`
+          : `${lib.files.length} files`;
+        libItem.tooltip = overrideBadges.length > 0
+          ? `Library ${lib.name} (${lib.files.length} files) — Standards: ${overrideBadges.join(', ')}`
+          : `Library ${lib.name} (${lib.files.length} files) — Inherits project language standards (click gear icon to override)`;
         libItem.iconPath = new vscode.ThemeIcon('library');
         nodes.push(libItem);
       }
@@ -122,7 +129,7 @@ class FilesLibrariesTreeProvider {
         item.folderPath = f;
         item.absPath = abs;
         item.contextValue = 'rtlSourceFolder';
-        item.tooltip = abs;
+        item.tooltip = `${abs} (subfolders included automatically)`;
         item.iconPath = new vscode.ThemeIcon('folder');
         return item;
       });
@@ -143,8 +150,18 @@ class FilesLibrariesTreeProvider {
         item.libraryName = lib.name;
         item.relPath = relFile;
         item.file = abs;
+        item.fileLanguage = detectFileLanguage(relFile);
         item.contextValue = (ext === '.vhd' || ext === '.vhdl') ? 'vhdlFile' : 'svFile';
-        item.tooltip = `${relFile} (library: ${lib.name})`;
+        const fileOverride = typeof this.pm.getFileLanguageOverride === 'function'
+          ? this.pm.getFileLanguageOverride(lib.name, relFile)
+          : '';
+        if (fileOverride && item.fileLanguage) {
+          const stdLabel = formatSingleStandard(item.fileLanguage, fileOverride);
+          item.description = stdLabel;
+          item.tooltip = `${relFile} (library: ${lib.name} · override: ${stdLabel})`;
+        } else {
+          item.tooltip = `${relFile} (library: ${lib.name} · inherits library/project standard)`;
+        }
         item.iconPath = new vscode.ThemeIcon('file-code');
         item.command = {
           command: 'vscode.open',

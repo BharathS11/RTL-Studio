@@ -190,13 +190,18 @@
         "icon": "$(add)"
       },
       {
+        "command": "rtlStudio.selectProject",
+        "title": "Set as Active Project",
+        "icon": "$(check)"
+      },
+      {
         "command": "rtlStudio.removeProject",
         "title": "Remove Project",
         "icon": "$(trash)"
       },
       {
         "command": "rtlStudio.addSourceFolder",
-        "title": "Add RTL Source Folder",
+        "title": "Add RTL Source Folder(s)",
         "icon": "$(new-folder)"
       },
       {
@@ -210,6 +215,11 @@
         "icon": "$(library)"
       },
       {
+        "command": "rtlStudio.configureLibraryLanguage",
+        "title": "Configure Library Language Standard",
+        "icon": "$(gear)"
+      },
+      {
         "command": "rtlStudio.removeLibrary",
         "title": "Remove Library",
         "icon": "$(remove)"
@@ -218,6 +228,11 @@
         "command": "rtlStudio.addFilesToLibrary",
         "title": "Add Files to Library",
         "icon": "$(add)"
+      },
+      {
+        "command": "rtlStudio.configureFileLanguage",
+        "title": "Configure File Language Standard",
+        "icon": "$(gear)"
       },
       {
         "command": "rtlStudio.removeFileFromLibrary",
@@ -354,9 +369,14 @@
       ],
       "view/item/context": [
         {
+          "command": "rtlStudio.selectProject",
+          "when": "view == rtlStudio.projectsView && viewItem == inactiveProject",
+          "group": "inline@1"
+        },
+        {
           "command": "rtlStudio.removeProject",
           "when": "view == rtlStudio.projectsView",
-          "group": "inline"
+          "group": "inline@2"
         },
         {
           "command": "rtlStudio.addSourceFolder",
@@ -369,24 +389,34 @@
           "group": "inline"
         },
         {
-          "command": "rtlStudio.addFilesToLibrary",
+          "command": "rtlStudio.configureLibraryLanguage",
           "when": "view == rtlStudio.filesView && viewItem == hdlLibrary",
           "group": "inline@1"
+        },
+        {
+          "command": "rtlStudio.addFilesToLibrary",
+          "when": "view == rtlStudio.filesView && viewItem == hdlLibrary",
+          "group": "inline@2"
         },
         {
           "command": "rtlStudio.removeLibrary",
           "when": "view == rtlStudio.filesView && viewItem == hdlLibrary",
-          "group": "inline@2"
+          "group": "inline@3"
         },
         {
-          "command": "rtlSchematic.openDiagram",
+          "command": "rtlStudio.configureFileLanguage",
           "when": "view == rtlStudio.filesView && (viewItem == svFile || viewItem == vhdlFile)",
           "group": "inline@1"
         },
         {
-          "command": "rtlStudio.removeFileFromLibrary",
+          "command": "rtlSchematic.openDiagram",
           "when": "view == rtlStudio.filesView && (viewItem == svFile || viewItem == vhdlFile)",
           "group": "inline@2"
+        },
+        {
+          "command": "rtlStudio.removeFileFromLibrary",
+          "when": "view == rtlStudio.filesView && (viewItem == svFile || viewItem == vhdlFile)",
+          "group": "inline@3"
         },
         {
           "command": "rtlSchematic.setHierarchyTop",
