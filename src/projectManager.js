@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const { isHdlFile, isVhdlFile } = require('./hdlIndex');
 const settingsStore = require('./settingsStore');
+const { normalizeLanguageStandards } = require('./languageStandards');
 
 const CONFIG_FILENAME = '.rtl-studio.json';
 
@@ -114,6 +115,7 @@ class RtlProjectManager {
         name: projName,
         type: 'Generic Project',
         topModule: '',
+        languageStandards: normalizeLanguageStandards(),
         sourceFolders: discovered.sourceFolders,
         libraries: discovered.libraries
       }];
@@ -224,6 +226,23 @@ class RtlProjectManager {
     this._emit();
   }
 
+  /** Return normalized language standards ({ verilog, systemVerilog, vhdl }) for the active project. */
+  getLanguageStandards() {
+    const proj = this.getActiveProject();
+    return normalizeLanguageStandards(proj && proj.languageStandards);
+  }
+
+  /** Update one or more language standards on the active project and persist to `.rtl-studio.json`. */
+  setLanguageStandards(patch) {
+    const proj = this.getActiveProject();
+    if (!proj) return normalizeLanguageStandards(patch);
+    const current = normalizeLanguageStandards(proj.languageStandards);
+    proj.languageStandards = normalizeLanguageStandards({ ...current, ...(patch || {}) });
+    this.save();
+    this._emit();
+    return proj.languageStandards;
+  }
+
   addProject(name, type = 'Generic Project') {
     const clean = (name || '').trim();
     if (!clean) return null;
@@ -237,6 +256,7 @@ class RtlProjectManager {
       name: clean,
       type,
       topModule: '',
+      languageStandards: normalizeLanguageStandards(),
       sourceFolders: [],
       libraries: [{ name: 'rtl', files: [] }]
     };

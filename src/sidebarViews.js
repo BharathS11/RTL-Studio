@@ -5,8 +5,14 @@ const path = require('path');
 const fs = require('fs');
 const { execFile } = require('child_process');
 const { resolveFromRoot } = require('./projectManager');
-const { resolveEffectiveYosysPath } = require('./toolchainInstaller');
+const { resolveEffectiveYosysPath, saveDetectedToolchainPaths } = require('./toolchainInstaller');
 const toolPaths = require('./toolPaths');
+const {
+  VERILOG_STANDARDS,
+  SYSTEMVERILOG_STANDARDS,
+  VHDL_STANDARDS,
+  formatStandardsSummary
+} = require('./languageStandards');
 
 // ---------------------------------------------------------------------------
 // 1. Projects View
@@ -61,6 +67,24 @@ class FilesLibrariesTreeProvider {
 
     if (!element) {
       const nodes = [];
+      // Project Language Standards quick-config item
+      const stdItem = new vscode.TreeItem(
+        'Language Standards',
+        vscode.TreeItemCollapsibleState.None
+      );
+      stdItem.nodeKind = 'languageStandards';
+      stdItem.contextValue = 'languageStandards';
+      stdItem.description = typeof this.pm.getLanguageStandards === 'function'
+        ? formatStandardsSummary(this.pm.getLanguageStandards())
+        : '';
+      stdItem.tooltip = 'Click to configure Verilog, SystemVerilog, and VHDL standards for this project';
+      stdItem.iconPath = new vscode.ThemeIcon('settings-gear');
+      stdItem.command = {
+        command: 'rtlStudio.configureLanguageStandards',
+        title: 'Configure Language Standards'
+      };
+      nodes.push(stdItem);
+
       // Top-level Source Folders container
       const srcRoot = new vscode.TreeItem(
         'RTL Source Folders',
@@ -346,27 +370,42 @@ async function verifyToolchainSetup() {
   return results;
 }
 
+const GLOBAL_TOOL_KEYS = new Set(['yosysPath', 'slangPath', 'ghdlPath', 'dotPath']);
+
 class ConfigurationWebviewProvider {
-  constructor(context, projectManager, getYosysPath) {
+  constructor(context, projectManager, getYosysPath, options = {}) {
     this.context = context;
     this.pm = projectManager;
     this.getYosysPath = getYosysPath;
+    this.onLanguageStandardsChanged = options.onLanguageStandardsChanged || null;
     this._view = null;
+    if (this.pm && typeof this.pm.onDidChange === 'function') {
+      this.pm.onDidChange(() => this.refresh());
+    }
   }
 
   _getCurrentSettings() {
     // The settings file is the single source of truth; VS Code configuration is the
     // input channel that feeds it (captured on activation and on every change).
     const settings = this.pm.getSettings();
+    const cfg = vscode.workspace.getConfiguration('rtlSchematic');
+    const stds = typeof this.pm.getLanguageStandards === 'function'
+      ? this.pm.getLanguageStandards()
+      : {};
+    const proj = typeof this.pm.getActiveProject === 'function' ? this.pm.getActiveProject() : null;
     return {
-      yosysPath: resolveEffectiveYosysPath(settings.toolchain.yosysPath),
-      slangPath: settings.toolchain.slangPath,
-      ghdlPath: settings.toolchain.ghdlPath,
-      dotPath: settings.toolchain.dotPath,
+      yosysPath: resolveEffectiveYosysPath(settings.toolchain.yosysPath || cfg.get('yosysPath', '')),
+      slangPath: settings.toolchain.slangPath || cfg.get('slangPath', '') || '',
+      ghdlPath: settings.toolchain.ghdlPath || cfg.get('ghdlPath', '') || '',
+      dotPath: settings.toolchain.dotPath || cfg.get('dotPath', '') || '',
       enableLinting: settings.parameters.enableLinting,
       lintOnOpen: settings.parameters.lintOnOpen,
       showCodeLenses: settings.parameters.showCodeLenses,
-      hideClkRstByDefault: settings.parameters.hideClkRstByDefault
+      hideClkRstByDefault: settings.parameters.hideClkRstByDefault,
+      projectName: proj ? proj.name : '',
+      verilogStandard: stds.verilog || '1364-2005',
+      systemVerilogStandard: stds.systemVerilog || '1800-2017',
+      vhdlStandard: stds.vhdl || '08'
     };
   }
 
@@ -390,11 +429,29 @@ class ConfigurationWebviewProvider {
         this.refresh();
       } else if (msg.type === 'updateSetting') {
         const cfg = vscode.workspace.getConfiguration('rtlSchematic');
+        const target = GLOBAL_TOOL_KEYS.has(msg.key)
+          ? vscode.ConfigurationTarget.Global
+          : vscode.ConfigurationTarget.Workspace;
         if (typeof cfg.update === 'function') {
-          await cfg.update(msg.key, msg.value, vscode.ConfigurationTarget.Workspace);
+          await cfg.update(msg.key, msg.value, target);
         }
         // Mirror the change into the settings file so it stays the single source of truth.
         this.pm.updateSettings({ [msg.key]: msg.value });
+        // If yosysPath was set, also record any auto-detected sibling tools in Global Settings.
+        if (msg.key === 'yosysPath' && msg.value) {
+          const detected = await saveDetectedToolchainPaths(msg.value, { overwrite: false });
+          if (detected && Object.keys(detected).length > 0) {
+            this.pm.updateSettings(detected);
+          }
+        }
+        this.refresh();
+      } else if (msg.type === 'updateLanguageStandard') {
+        if (typeof this.pm.setLanguageStandards === 'function' && msg.language && msg.value) {
+          const updated = this.pm.setLanguageStandards({ [msg.language]: msg.value });
+          if (typeof this.onLanguageStandardsChanged === 'function') {
+            this.onLanguageStandardsChanged(updated);
+          }
+        }
         this.refresh();
       } else if (msg.type === 'verifySetup') {
         const results = await verifyToolchainSetup();
@@ -445,11 +502,19 @@ class ConfigurationWebviewProvider {
   button.secondary:hover { background: var(--vscode-button-secondaryHoverBackground); }
   .setting-row { display: flex; align-items: center; justify-content: space-between; padding: 3px 0; gap: 6px; }
   .setting-row label { cursor: pointer; flex: 1; }
-  input[type="text"] {
+  input[type="text"], select {
     width: 100%; box-sizing: border-box; padding: 4px 6px; margin: 3px 0 6px;
     background: var(--vscode-input-background); color: var(--vscode-input-foreground);
     border: 1px solid var(--vscode-input-border, #3c3c3c); border-radius: 2px; font-size: 11px;
   }
+  select {
+    background: var(--vscode-dropdown-background, var(--vscode-input-background));
+    color: var(--vscode-dropdown-foreground, var(--vscode-input-foreground));
+    border-color: var(--vscode-dropdown-border, var(--vscode-input-border, #3c3c3c));
+  }
+  .std-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
+  .std-row label { flex: 0 0 92px; font-size: 11px; }
+  .std-row select { flex: 1; margin: 0; }
   #verifyBox { margin: 6px 0 8px; padding: 6px 8px; background: var(--vscode-editorWidget-background); border-radius: 3px; display: none; font-size: 11px; }
   .chk { display: flex; justify-content: space-between; padding: 2px 0; gap: 6px; }
   .ok { color: #3fb950; font-weight: 600; }
@@ -462,6 +527,20 @@ class ConfigurationWebviewProvider {
   <div class="btn-row">
     <button class="secondary" id="btnAddFolder">+ Source Folder</button>
     <button class="secondary" id="btnAddLib">+ Library</button>
+  </div>
+
+  <div class="section-title">Project Language Standards</div>
+  <div class="std-row">
+    <label for="verilogStandard">Verilog</label>
+    <select id="verilogStandard">${VERILOG_STANDARDS.map(s => `<option value="${s.value}">${s.label}</option>`).join('')}</select>
+  </div>
+  <div class="std-row">
+    <label for="systemVerilogStandard">SystemVerilog</label>
+    <select id="systemVerilogStandard">${SYSTEMVERILOG_STANDARDS.map(s => `<option value="${s.value}">${s.label}</option>`).join('')}</select>
+  </div>
+  <div class="std-row">
+    <label for="vhdlStandard">VHDL</label>
+    <select id="vhdlStandard">${VHDL_STANDARDS.map(s => `<option value="${s.value}">${s.label}</option>`).join('')}</select>
   </div>
 
   <div class="section-title">Extension Settings</div>
@@ -512,6 +591,9 @@ class ConfigurationWebviewProvider {
   for (const key of ['enableLinting', 'lintOnOpen', 'showCodeLenses', 'hideClkRstByDefault']) {
     $(key).onchange = e => vscode.postMessage({ type: 'updateSetting', key, value: e.target.checked });
   }
+  for (const [id, language] of [['verilogStandard', 'verilog'], ['systemVerilogStandard', 'systemVerilog'], ['vhdlStandard', 'vhdl']]) {
+    $(id).onchange = e => vscode.postMessage({ type: 'updateLanguageStandard', language, value: e.target.value });
+  }
 
   window.addEventListener('message', ev => {
     const msg = ev.data;
@@ -524,6 +606,9 @@ class ConfigurationWebviewProvider {
       $('lintOnOpen').checked = !!msg.settings.lintOnOpen;
       $('showCodeLenses').checked = !!msg.settings.showCodeLenses;
       $('hideClkRstByDefault').checked = !!msg.settings.hideClkRstByDefault;
+      if (msg.settings.verilogStandard) $('verilogStandard').value = msg.settings.verilogStandard;
+      if (msg.settings.systemVerilogStandard) $('systemVerilogStandard').value = msg.settings.systemVerilogStandard;
+      if (msg.settings.vhdlStandard) $('vhdlStandard').value = msg.settings.vhdlStandard;
     } else if (msg.type === 'verifyResults') {
       const box = $('verifyBox');
       box.style.display = 'block';

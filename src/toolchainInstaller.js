@@ -140,6 +140,67 @@ async function saveYosysPath(yosysPath) {
 }
 
 /**
+ * Resolve all 4 toolchain binaries (`yosys`, `slang`, `ghdl`, `dot`) from the
+ * detected or user-selected yosys/tools location and record each discovered
+ * location in VS Code Global Settings (`rtlSchematic.yosysPath`, `slangPath`,
+ * `ghdlPath`, `dotPath`).
+ *
+ * When `overwrite` is false (auto-detect on startup), existing non-empty Global
+ * settings are preserved and only unset tool paths are populated.
+ * When `overwrite` is true (user ran Install or Locate Existing), all 4 tool
+ * paths found in that installation are updated in Global Settings.
+ *
+ * @returns {Promise<{ updated: Record<string, string>, resolved: Record<string, string> }>}
+ */
+async function saveDetectedToolchainPaths(yosysPath, { logger, overwrite = false } = {}) {
+  const cfg = vscode.workspace.getConfiguration('rtlSchematic');
+  const canUpdate = typeof cfg.update === 'function';
+  const target = (vscode.ConfigurationTarget && vscode.ConfigurationTarget.Global) || 1;
+  const resolved = {};
+  const updated = {};
+
+  const effectiveYosys = toolPaths.resolveExecutableInPath('yosys', yosysPath);
+
+  for (const tool of toolPaths.TOOLS) {
+    const key = `${tool}Path`;
+    const info = typeof cfg.inspect === 'function' ? cfg.inspect(key) : null;
+    const existingGlobal = info && typeof info.globalValue === 'string' ? info.globalValue.trim() : '';
+
+    // Respect an already-set global path during passive auto-detection.
+    if (!overwrite && existingGlobal) {
+      resolved[key] = existingGlobal;
+      continue;
+    }
+
+    let candidate = tool === 'yosys'
+      ? effectiveYosys
+      : toolPaths.resolveToolPath(tool, overwrite ? '' : existingGlobal, effectiveYosys);
+
+    // If resolution fell back to a bare command name, resolve its concrete PATH location
+    // so the Global Settings menu displays the actual path on disk.
+    if (candidate && !toolPaths.isExplicitPath(candidate)) {
+      const onPath = toolPaths.findOnPath(tool);
+      if (onPath) candidate = onPath;
+    }
+
+    const existsOnDisk = candidate && toolPaths.isExplicitPath(candidate) && fs.existsSync(candidate);
+    if (existsOnDisk) {
+      resolved[key] = candidate;
+      if (canUpdate && existingGlobal !== candidate) {
+        await cfg.update(key, candidate, target);
+        updated[key] = candidate;
+      }
+    }
+  }
+
+  if (logger && Object.keys(updated).length > 0) {
+    const summary = Object.entries(updated).map(([k, v]) => `${k}=${v}`).join(', ');
+    logger.info(`Recorded toolchain locations in Global Settings: ${summary}`);
+  }
+  return { updated, resolved };
+}
+
+/**
  * Ask the user to select the installation directory (defaulting to their home directory).
  */
 async function promptInstallDirectory() {
@@ -252,8 +313,8 @@ async function runAutomatedInstaller(context, { logger, onConfigured, installDir
         )
       : await runInstall(null, null);
 
-    await saveYosysPath(installedYosys);
-    if (logger) logger.info(`Configured rtlSchematic.yosysPath = ${installedYosys}`);
+    await saveDetectedToolchainPaths(installedYosys, { logger, overwrite: true });
+    if (logger) logger.info(`Configured toolchain from ${installedYosys}`);
     if (onConfigured) await onConfigured(installedYosys);
     vscode.window.showInformationMessage(`RTL Studio dependencies installed and configured: ${installedYosys}`);
     return installedYosys;
@@ -285,8 +346,8 @@ async function promptLocateExisting({ logger, onConfigured } = {}) {
     return null;
   }
 
-  await saveYosysPath(resolved);
-  if (logger) logger.info(`Configured existing yosysPath = ${resolved}`);
+  await saveDetectedToolchainPaths(resolved, { logger, overwrite: true });
+  if (logger) logger.info(`Configured existing toolchain from ${resolved}`);
   if (onConfigured) await onConfigured(resolved);
   vscode.window.showInformationMessage(`RTL Studio toolchain configured: ${resolved}`);
   return resolved;
@@ -302,12 +363,12 @@ async function promptToolchainSetupIfNeeded(context, { getYosysPath, logger, onC
   const detected = await autoDetectExistingYosys(current);
 
   if (detected && !forcePrompt) {
-    if (detected !== current) {
-      await saveYosysPath(detected);
+    const { updated } = await saveDetectedToolchainPaths(detected, { logger, overwrite: false });
+    if (detected !== current || Object.keys(updated).length > 0) {
       if (logger) logger.info(`Auto-detected existing OSS CAD Suite at ${detected}`);
       if (onConfigured) await onConfigured(detected);
     }
-    return { status: 'already_configured', yosysPath: detected };
+    return { status: 'already_configured', yosysPath: detected, updated };
   }
 
   const dismissed = context && context.globalState && context.globalState.get('rtlStudio.toolchainPromptDismissed');
@@ -357,6 +418,7 @@ module.exports = {
   checkGhdlAvailable,
   autoDetectExistingYosys,
   resolveYosysFromUserSelection,
+  saveDetectedToolchainPaths,
   promptInstallDirectory,
   runAutomatedInstaller,
   promptLocateExisting,

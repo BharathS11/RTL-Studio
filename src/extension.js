@@ -14,6 +14,13 @@ const { RtlStudioLogger } = require('./logger');
 const { promptToolchainSetupIfNeeded, resolveEffectiveYosysPath } = require('./toolchainInstaller');
 const toolPaths = require('./toolPaths');
 const settingsStore = require('./settingsStore');
+const {
+  VERILOG_STANDARDS,
+  SYSTEMVERILOG_STANDARDS,
+  VHDL_STANDARDS,
+  ghdlStdFlag,
+  slangStdArgs
+} = require('./languageStandards');
 const { checkForUpdates } = require('./autoUpdater');
 const {
   ProjectsTreeProvider,
@@ -464,7 +471,8 @@ async function loadAndRenderModule(context, targetFile, topModule, mode = 'push'
         targetFile,
         topModule: modName,
         logger: activeLogger,
-        toolchain: getToolchain()
+        toolchain: getToolchain(),
+        languageStandards: activeProjectManager ? activeProjectManager.getLanguageStandards() : undefined
       });
       graphCache.set(graph.moduleName, graph);
     } catch (err) {
@@ -530,6 +538,7 @@ function setStatusReady(hdlIndex) {
 }
 
 let activeLogger = null;
+let activeProjectManager = null;
 
 function activate(context) {
   const hdlIndex = new HdlProjectIndex();
@@ -537,6 +546,7 @@ function activate(context) {
     ? vscode.workspace.workspaceFolders[0].uri.fsPath
     : '';
   const projectManager = new RtlProjectManager(primaryRoot);
+  activeProjectManager = projectManager;
   projectManager.initialize();
   captureSettingsIntoFile(projectManager);
 
@@ -569,7 +579,22 @@ function activate(context) {
   const tasksProvider = new TasksTreeProvider();
   const testbenchesProvider = new TestbenchesTreeProvider(projectManager, hdlIndex);
   const tbOutputProvider = new TestbenchOutputTreeProvider(projectManager);
-  const configProvider = new ConfigurationWebviewProvider(context, projectManager, getYosysPath);
+  const diagManager = new HdlDiagnosticsManager(getYosysPath, {
+    getLanguageStandards: () => projectManager.getLanguageStandards(),
+    onStart: (msg) => setStatusBusy(msg),
+    onEnd: () => setStatusReady(hdlIndex),
+    logger
+  });
+
+  const onLanguageStandardsChanged = (updated) => {
+    graphCache.clear();
+    logger.info(`Updated project language standards: Verilog=${updated.verilog}, SystemVerilog=${updated.systemVerilog}, VHDL=${updated.vhdl}`);
+    if (vscode.window.activeTextEditor) {
+      diagManager.scheduleLint(vscode.window.activeTextEditor.document, 100);
+    }
+  };
+
+  const configProvider = new ConfigurationWebviewProvider(context, projectManager, getYosysPath, { onLanguageStandardsChanged });
 
   const projectsView = vscode.window.createTreeView('rtlStudio.projectsView', { treeDataProvider: projectsProvider });
   const filesView = vscode.window.createTreeView('rtlStudio.filesView', { treeDataProvider: filesProvider, showCollapseAll: true });
@@ -584,12 +609,6 @@ function activate(context) {
   const configViewReg = typeof vscode.window.registerWebviewViewProvider === 'function'
     ? vscode.window.registerWebviewViewProvider('rtlStudio.configurationView', configProvider)
     : { dispose: () => {} };
-
-  const diagManager = new HdlDiagnosticsManager(getYosysPath, {
-    onStart: (msg) => setStatusBusy(msg),
-    onEnd: () => setStatusReady(hdlIndex),
-    logger
-  });
 
   const onOpenSub = vscode.workspace.onDidOpenTextDocument((doc) => {
     if (doc.uri.scheme === 'file' && isHdlFile(doc.uri.fsPath)) {
@@ -915,9 +934,10 @@ function activate(context) {
           return 2;
         };
         allFiles.sort((a, b) => rankFile(a) - rankFile(b) || a.localeCompare(b));
+        const standards = projectManager.getLanguageStandards();
         const args = node.isVhdl
-          ? ['-s', '--std=08', node.file]
-          : ['--timescale', '1ns/1ps', '--allow-use-before-declare', '--top', tbName, ...allFiles];
+          ? ['-s', ghdlStdFlag(standards), '-fsynopsys', ...allFiles]
+          : [...slangStdArgs(allFiles, standards), '--timescale', '1ns/1ps', '--allow-use-before-declare', '--top', tbName, ...allFiles];
         const runCwd = primaryRoot || path.dirname(node.file);
         logger.cmd(tool, args, runCwd);
         const res = await new Promise((resolve) => {
@@ -1025,12 +1045,34 @@ function activate(context) {
       await runBackgroundIndex();
       vscode.window.showInformationMessage('Loaded RTL Studio project & extension settings.');
     }),
+    vscode.commands.registerCommand('rtlStudio.configureLanguageStandards', async () => {
+      const current = projectManager.getLanguageStandards();
+      const langPick = await vscode.window.showQuickPick([
+        { label: 'Verilog Standard', description: current.verilog, key: 'verilog', options: VERILOG_STANDARDS },
+        { label: 'SystemVerilog Standard', description: current.systemVerilog, key: 'systemVerilog', options: SYSTEMVERILOG_STANDARDS },
+        { label: 'VHDL Standard', description: `--std=${current.vhdl}`, key: 'vhdl', options: VHDL_STANDARDS }
+      ], { placeHolder: 'Select language standard to configure for this project' });
+      if (!langPick) return;
+      const stdPick = await vscode.window.showQuickPick(
+        langPick.options.map(o => ({
+          label: o.label,
+          description: o.value === current[langPick.key] ? '(current)' : '',
+          value: o.value
+        })),
+        { placeHolder: `Select ${langPick.label}` }
+      );
+      if (!stdPick) return;
+      const updated = projectManager.setLanguageStandards({ [langPick.key]: stdPick.value });
+      onLanguageStandardsChanged(updated);
+      configProvider.refresh();
+    }),
     vscode.commands.registerCommand('rtlStudio.setupToolchain', async () => {
       await promptToolchainSetupIfNeeded(context, {
         getYosysPath,
         logger,
         forcePrompt: true,
         onConfigured: async () => {
+          captureSettingsIntoFile(projectManager);
           configProvider.refresh();
           await runBackgroundIndex();
         }
@@ -1076,6 +1118,7 @@ function activate(context) {
       getYosysPath,
       logger,
       onConfigured: async () => {
+        captureSettingsIntoFile(projectManager);
         configProvider.refresh();
         await runBackgroundIndex();
       }

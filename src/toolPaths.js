@@ -88,6 +88,47 @@ function knownInstallDirs() {
  * Ordered list of locations to probe for a tool: the configured setting first,
  * then the yosys sibling, then the well-known install directories, then PATH.
  */
+/**
+ * If `rawPath` points to a directory (e.g., `oss-cad-suite/` or `oss-cad-suite/bin/`),
+ * resolve the executable for `tool` inside it. Otherwise return `rawPath` unchanged.
+ */
+function resolveExecutableInPath(tool, rawPath) {
+  const expanded = expandHome(rawPath);
+  if (!expanded) return '';
+  const exe = exeName(tool);
+  try {
+    if (fs.existsSync(expanded) && fs.statSync(expanded).isDirectory()) {
+      for (const candidate of [
+        path.join(expanded, exe),
+        path.join(expanded, 'bin', exe),
+        path.join(expanded, 'oss-cad-suite', 'bin', exe)
+      ]) {
+        if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+          return candidate;
+        }
+      }
+      return path.join(expanded, exe);
+    }
+  } catch (_) {}
+  return expanded;
+}
+
+/** Search `process.env.PATH` for an executable and return its absolute path, or `''`. */
+function findOnPath(tool) {
+  const exe = exeName(tool);
+  const sep = process.platform === 'win32' ? ';' : ':';
+  const dirs = (process.env.PATH || '').split(sep).filter(Boolean);
+  for (const dir of dirs) {
+    const candidate = path.join(dir, exe);
+    try {
+      if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+        return candidate;
+      }
+    } catch (_) {}
+  }
+  return '';
+}
+
 function toolCandidates(tool, configuredPath, yosysPath) {
   const exe = exeName(tool);
   const seen = new Set();
@@ -97,9 +138,9 @@ function toolCandidates(tool, configuredPath, yosysPath) {
     seen.add(value);
     out.push(value);
   };
-  const explicit = expandHome(configuredPath);
+  const explicit = resolveExecutableInPath(tool, configuredPath);
   if (explicit) push(explicit);
-  const fromYosys = binDirOf(yosysPath);
+  const fromYosys = binDirOf(resolveExecutableInPath('yosys', yosysPath));
   if (fromYosys) push(path.join(fromYosys, exe));
   for (const dir of knownInstallDirs()) push(path.join(dir, exe));
   push(exe);
@@ -160,6 +201,8 @@ module.exports = {
   isExplicitPath,
   binDirOf,
   getDefaultToolPath,
+  resolveExecutableInPath,
+  findOnPath,
   toolCandidates,
   resolveToolPath,
   resolveToolchain,

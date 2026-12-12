@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.14 — Global Toolchain Path Recording & Per-Project Language Standards
+- **Record Auto-Detected & User-Selected Toolchain Paths in Global Settings:** Whenever `yosys`, `slang`, `ghdl`, or `dot` is auto-detected on startup, installed via the automated toolchain installer, or located by selecting a tools directory or binary, RTL Studio now records all 4 individual tool locations (`rtlSchematic.yosysPath`, `rtlSchematic.slangPath`, `rtlSchematic.ghdlPath`, `rtlSchematic.dotPath`) in VS Code's **Global Settings** (`ConfigurationTarget.Global`).
+- **Directory-as-Path Support:** Any of the 4 tool path settings can now point either to an executable binary or to a shared tools directory (such as `oss-cad-suite/` or `oss-cad-suite/bin/`), resolving the corresponding tool automatically (`resolveExecutableInPath` in `src/toolPaths.js`).
+- **Per-Project Language Standards (`src/languageStandards.js`):** Added **Verilog** (`1364-1995`, `1364-2001`, `1364-2005`), **SystemVerilog** (`1800-2017`, `1800-2023`, `latest`), and **VHDL** (`87`, `93`, `93c`, `00`, `02`, `08`, `19`) dropdown selectors in **Project Settings** (the **Extension Settings & Configuration** sidebar view) plus a quick-access **Language Standards** row in **Files & Libraries** (`rtlStudio.configureLanguageStandards`), persisted per project in `.rtl-studio.json`.
+- **Standards Passed to All HDL Tools:** Selected standards are automatically passed as CLI flags to `ghdl` (`--std=87|93|93c|00|02|08|19`), `yosys -m ghdl`, `slang` (`--std 1364-2005|1800-2017|1800-2023|latest`), `yosys read_slang`, `yosys read_verilog` (`-sv` for SystemVerilog vs plain `read_verilog` for Verilog), and testbench runners; changing a standard clears the schematic cache and re-lints the active editor.
+- **Tests:** Added `test/standardsAndToolchain.test.js` covering Global Settings path recording, directory-as-path resolution, per-project language standard persistence, CLI flag generation, and live `ghdl`/`slang`/`yosys` execution.
+
 ## 0.8.13 — Hierarchy View Top-Level Selection & Search
 - **Fix:** `rtlSchematic.setHierarchyTop`, `rtlSchematic.clearHierarchyTop`, and `rtlSchematic.searchHierarchy` were registered in `src/extension.js` but never declared in `package.json`, so no buttons ever appeared in the Hierarchy view. All three are now contributed:
   - **check mark (`✓`)** — inline on every `svUnit`/`vhdlUnit`/`selectedTopUnit` row; selects that unit as the project top level, and clicking the selected unit again clears the selection.

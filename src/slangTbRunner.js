@@ -5,6 +5,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const toolPaths = require('./toolPaths');
+const { slangStdArgs } = require('./languageStandards');
 
 function parseTypeWidth(typeStr) {
   if (!typeStr || typeof typeStr !== 'string') return 1;
@@ -662,7 +663,7 @@ function resolveSlangBinary(yosysPath, configuredPath) {
 /**
  * Elaborate a non-synthesizable SystemVerilog testbench using standalone `slang --ast-json`.
  */
-function elaborateTestbenchWithSlang({ yosysPath, targetFile, topModule, files, projectRoot, slangPath: configuredSlangPath }) {
+function elaborateTestbenchWithSlang({ yosysPath, targetFile, topModule, files, projectRoot, slangPath: configuredSlangPath, languageStandards }) {
   return new Promise((resolve, reject) => {
     const slangPath = resolveSlangBinary(yosysPath, configuredSlangPath);
     if (!slangPath) {
@@ -675,6 +676,7 @@ function elaborateTestbenchWithSlang({ yosysPath, targetFile, topModule, files, 
     );
 
     const args = [
+      ...slangStdArgs(files, languageStandards),
       '--timescale', '1ns/1ps',
       '--top', topModule,
       '--ast-json', tmpAst,

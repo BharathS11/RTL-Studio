@@ -7,15 +7,17 @@ const vscode = require('vscode');
 const { collectProjectFiles } = require('./yosysRunner');
 const { isVhdlFile, isHdlFile } = require('./hdlIndex');
 const toolPaths = require('./toolPaths');
+const { ghdlStdFlag, slangStdArgs } = require('./languageStandards');
 
 /**
  * Real-time HDL diagnostics provider powered by OSS CAD Suite:
  *  - `slang` for SystemVerilog / Verilog (project-wide via filelist.f)
- *  - `ghdl -s --std=08` for VHDL (IEEE 1076-2008/2019)
+ *  - `ghdl -s --std=08` (or configured project VHDL standard) for VHDL
  */
 class HdlDiagnosticsManager {
   constructor(getYosysPath, statusCallbacks = {}) {
     this.getYosysPath = getYosysPath;
+    this.getLanguageStandards = statusCallbacks.getLanguageStandards || (() => ({}));
     this.onStart = statusCallbacks.onStart || (() => {});
     this.onEnd = statusCallbacks.onEnd || (() => {});
     this.logger = statusCallbacks.logger || null;
@@ -77,9 +79,11 @@ class HdlDiagnosticsManager {
     if (isExplicitPath && !fs.existsSync(slangPath)) return;
 
     const { files, projectRoot } = collectProjectFiles(filePath);
+    const standards = this.getLanguageStandards();
     // slang has no `--no-color` flag (color is opt-in via `--color-diagnostics`);
     // passing an unknown option makes it exit before parsing, so diagnostics vanish.
     const args = [
+      ...slangStdArgs(files, standards),
       '--timescale', '1ns/1ps',
       '--error-limit', '50',
       ...files
@@ -154,7 +158,8 @@ class HdlDiagnosticsManager {
       files = [absFile];
     }
 
-    const args = ['-s', '--std=08', '-fsynopsys', ...files];
+    const standards = this.getLanguageStandards();
+    const args = ['-s', ghdlStdFlag(standards), '-fsynopsys', ...files];
 
     this.onStart(`Compiling ${path.basename(filePath)} with ghdl…`);
     if (this.logger) this.logger.cmd(ghdlPath, args, projectRoot);
