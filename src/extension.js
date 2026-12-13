@@ -54,12 +54,12 @@ let sourceViewColumn = vscode.ViewColumn.One;
 let highlightDecoration = null;
 
 function getToolchain() {
-  const cfg = vscode.workspace.getConfiguration('rtlSchematic');
+  const cfg = vscode.workspace.getConfiguration('rtlStudio');
   const toolchain = toolPaths.resolveToolchain({
-    'rtlSchematic.yosysPath': cfg.get('yosysPath', ''),
-    'rtlSchematic.slangPath': cfg.get('slangPath', ''),
-    'rtlSchematic.ghdlPath': cfg.get('ghdlPath', ''),
-    'rtlSchematic.dotPath': cfg.get('dotPath', '')
+    'rtlStudio.yosysPath': cfg.get('yosysPath', ''),
+    'rtlStudio.slangPath': cfg.get('slangPath', ''),
+    'rtlStudio.ghdlPath': cfg.get('ghdlPath', ''),
+    'rtlStudio.dotPath': cfg.get('dotPath', '')
   });
   return { ...toolchain, yosys: resolveEffectiveYosysPath(toolchain.yosys) };
 }
@@ -92,7 +92,7 @@ function getToolArgs(projectManager) {
 }
 
 /**
- * Mirror the current `rtlSchematic.*` configuration into the workspace settings file
+ * Mirror the current `rtlStudio.*` configuration into the workspace settings file
  * so the file is always the single source of truth for locations and parameters.
  * Only keys the user actually changed are written.
  */
@@ -329,7 +329,7 @@ function getWebviewHtml(context, webview) {
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}'; img-src ${webview.cspSource} data: blob:;" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   ${styleTag}
-  <title>RTL Schematic Viewer</title>
+  <title>RTLStudio</title>
 </head>
 <body>
   <div id="toolbar">
@@ -369,7 +369,7 @@ async function loadAndRenderModule(context, targetFile, topModule, mode = 'push'
   if (!currentPanel) {
     currentPanel = vscode.window.createWebviewPanel(
       'rtlSchematicViewer',
-      'RTL Schematic',
+      'RTLStudio',
       { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true },
       {
         enableScripts: true,
@@ -544,7 +544,7 @@ async function loadAndRenderModule(context, targetFile, topModule, mode = 'push'
     breadcrumbs: navHistory.slice(0, navIndex + 1).map(h => h.moduleName),
     canGoBack: navIndex > 0,
     canGoForward: navIndex < navHistory.length - 1,
-    hideClkRst: Boolean(vscode.workspace.getConfiguration('rtlSchematic').get('hideClkRstByDefault', false))
+    hideClkRst: Boolean(vscode.workspace.getConfiguration('rtlStudio').get('hideClkRstByDefault', false))
   });
 
   return graph;
@@ -658,7 +658,9 @@ function activate(context) {
   if (typeof vscode.workspace.onDidChangeConfiguration === 'function') {
     const configSub = vscode.workspace.onDidChangeConfiguration((e) => {
       if (e && e.affectsConfiguration && !e.affectsConfiguration(settingsStore.SETTINGS_SECTION)) return;
+      graphCache.clear();
       captureSettingsIntoFile(projectManager);
+      configProvider.refresh();
     });
     context.subscriptions.push(configSub);
   }
@@ -1241,7 +1243,7 @@ function activate(context) {
       const defaultUri = primaryRoot ? vscode.Uri.file(path.join(primaryRoot, 'rtl-studio-settings.json')) : undefined;
       const saveUri = await vscode.window.showSaveDialog({ defaultUri, filters: { 'JSON': ['json'] } });
       if (!saveUri) return;
-      const cfg = vscode.workspace.getConfiguration('rtlSchematic');
+      const cfg = vscode.workspace.getConfiguration('rtlStudio');
       const exportedToolArgs = getToolArgs(projectManager);
       const bundle = projectManager.exportBundle({
         yosysPath: cfg.get('yosysPath'),
@@ -1255,24 +1257,30 @@ function activate(context) {
         ...exportedToolArgs
       });
       fs.writeFileSync(saveUri.fsPath, JSON.stringify(bundle, null, 2) + '\n', 'utf8');
-      vscode.window.showInformationMessage(`Exported RTL Studio settings to ${saveUri.fsPath}`);
+      vscode.window.showInformationMessage(`Exported RTLStudio settings to ${saveUri.fsPath}`);
     }),
     vscode.commands.registerCommand('rtlStudio.loadSettings', async () => {
-      const picked = await vscode.window.showOpenDialog({ canSelectFiles: true, canSelectFolders: false, filters: { 'JSON': ['json'] }, openLabel: 'Load RTL Studio Settings' });
+      const picked = await vscode.window.showOpenDialog({ canSelectFiles: true, canSelectFolders: false, filters: { 'JSON': ['json'] }, openLabel: 'Load RTLStudio Settings' });
       if (!picked || !picked[0]) return;
       const data = JSON.parse(fs.readFileSync(picked[0].fsPath, 'utf8'));
       projectManager.importBundle(data);
       if (data.extensionSettings) {
-        const cfg = vscode.workspace.getConfiguration('rtlSchematic');
+        const cfg = vscode.workspace.getConfiguration('rtlStudio');
         if (typeof cfg.update === 'function') {
+          const globalKeys = new Set([...settingsStore.TOOL_KEYS, ...settingsStore.TOOL_ARG_KEYS]);
           for (const [k, v] of Object.entries(data.extensionSettings)) {
-            if (v !== undefined) await cfg.update(k, v, vscode.ConfigurationTarget.Workspace);
+            if (v !== undefined) {
+              const target = globalKeys.has(k)
+                ? vscode.ConfigurationTarget.Global
+                : vscode.ConfigurationTarget.Workspace;
+              await cfg.update(k, v, target);
+            }
           }
         }
       }
       configProvider.refresh();
       await runBackgroundIndex();
-      vscode.window.showInformationMessage('Loaded RTL Studio project & extension settings.');
+      vscode.window.showInformationMessage('Loaded RTLStudio project & extension settings.');
     }),
     vscode.commands.registerCommand('rtlStudio.configureLanguageStandards', async () => {
       const current = projectManager.getLanguageStandards();

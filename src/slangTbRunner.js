@@ -668,7 +668,7 @@ function elaborateTestbenchWithSlang({ yosysPath, targetFile, topModule, files, 
   return new Promise((resolve, reject) => {
     const slangPath = resolveSlangBinary(yosysPath, configuredSlangPath);
     if (!slangPath) {
-      return reject(new Error('Standalone slang binary not found (set rtlSchematic.slangPath, or check the path next to yosys)'));
+      return reject(new Error('Standalone slang binary not found (set rtlStudio.slangPath, or check the path next to yosys)'));
     }
 
     const tmpAst = path.join(

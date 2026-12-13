@@ -1,14 +1,14 @@
-# RTL Studio — HDL IDE & Interactive Schematic Viewer
+# RTLStudio — HDL IDE & Interactive Block Diagrams
 
-**RTL Studio** brings hardware engineering intelligence and interactive RTL/testbench schematic visualization directly into Visual Studio Code for **SystemVerilog (IEEE 1800-2023)**, **Verilog (IEEE 1364-2005)**, and **VHDL (IEEE 1076-2019)**.
+**RTLStudio** brings hardware engineering intelligence and interactive RTL/testbench schematic visualization directly into Visual Studio Code for **SystemVerilog (IEEE 1800-2023)**, **Verilog (IEEE 1364-2005)**, and **VHDL (IEEE 1076-2019)**.
 
-> **Documentation:** See the full **[RTL Studio User Guide](USER_GUIDE.md)** for step-by-step installation, project & library setup, linting, schematic cross-probing, testbench execution, and waveform viewing.
+> **Documentation:** See the full **[RTLStudio User Guide](USER_GUIDE.md)** for step-by-step installation, project & library setup, linting, schematic cross-probing, testbench execution, and waveform viewing.
 
 ---
 
 ## Key Features
 
-### Interactive RTL & Testbench Schematic Viewer
+### Interactive RTL & Testbench Block Diagrams
 - **RTL Schematics:** Powered by Graphviz `dot`. Dataflow orientation -- placing inputs on the left, outputs on the right, and signals cleanly across stages.
 - **IEEE Electrical Gate Symbols:** Renders native electrical symbols for `AND`, `OR`, `XOR`/`XNOR`, `NOT`, `BUF`, `MUX`, `DFF`, and ALU/comparator operators alongside structured submodule cards.
 - **Testbench View Support:** Automatically falls back to non-synthesis mode for behavioral testbenches (supporting `$fscanf`, delays, `initial` blocks, tasks, and SystemVerilog interfaces), visualizing clock generators, stimulus drivers, monitors, interface buses, and DUT connections.
@@ -45,8 +45,8 @@ RTL Studio relies on open-source HDL tools from the **YosysHQ OSS CAD Suite** fo
 | — `ghdl` (VHDL prerequisite) | `7.0.0-dev` | Required for VHDL (`--std=08`) linting, testbench checks, and `yosys -m ghdl` VHDL schematics |
 
 ### Automated Dependency Installation (OSS CAD Suite & VaporView)
-On first launch, RTL Studio checks whether `yosys` is already installed (configured path, `~/oss-cad-suite/bin/yosys`, `PATH`, or standard locations). If not found, it prompts you to either:
-- **Install Dependencies** — asks you to pick an installation folder (defaulting to your home directory, e.g., `/home/<username>` on Linux or `/Users/<username>` on macOS), runs the bundled installer (`scripts/install-deps.sh` or `scripts/install-deps.ps1`) to download the latest [YosysHQ/oss-cad-suite-build](https://github.com/YosysHQ/oss-cad-suite-build/releases) into `<selected-dir>/oss-cad-suite`, and sets `rtlSchematic.yosysPath` automatically.
+On first launch, RTLStudio checks whether `yosys` is already installed (configured path, `~/oss-cad-suite/bin/yosys`, `PATH`, or standard locations). If not found, it prompts you to either:
+- **Install Dependencies** — asks you to pick an installation folder (defaulting to your home directory, e.g., `/home/<username>` on Linux or `/Users/<username>` on macOS), runs the bundled installer (`scripts/install-deps.sh` or `scripts/install-deps.ps1`) to download the latest [YosysHQ/oss-cad-suite-build](https://github.com/YosysHQ/oss-cad-suite-build/releases) into `<selected-dir>/oss-cad-suite`, and sets `rtlStudio.yosysPath` automatically.
 - **Locate Existing...** — lets you select an existing `oss-cad-suite` folder or `yosys` binary on disk.
 
 You can also run the installer scripts directly from a terminal:
@@ -68,24 +68,32 @@ code --install-extension lramseyer.vaporview
 ### Installing OSS CAD Suite Manually (macOS / Linux / Windows)
 1. Download the latest release for your platform from [YosysHQ/oss-cad-suite-build](https://github.com/YosysHQ/oss-cad-suite-build/releases).
 2. Extract it to your home directory (e.g., `/home/<username>/oss-cad-suite` on Linux or `/Users/<username>/oss-cad-suite` on macOS).
-3. Set **`rtlSchematic.yosysPath`** in VS Code Settings to `<install-dir>/oss-cad-suite/bin/yosys`. RTL Studio automatically resolves `slang`, `dot`, and `ghdl` from the same `bin/` directory; override any of them with `rtlSchematic.slangPath`, `rtlSchematic.ghdlPath`, or `rtlSchematic.dotPath`.
+3. Set **`rtlStudio.yosysPath`** in VS Code Settings to `<install-dir>/oss-cad-suite/bin/yosys`. RTLStudio automatically resolves `slang`, `dot`, and `ghdl` from the same `bin/` directory; override any of them with `rtlStudio.slangPath`, `rtlStudio.ghdlPath`, or `rtlStudio.dotPath`.
 
 ---
 
 ## Extension Settings
 
-Configure RTL Studio via **Settings (`Cmd+,`) → Extensions → RTL Studio & Schematic Viewer**:
+Configure RTLStudio via **Settings (`Cmd+,`) → Extensions → RTLStudio**:
 
 | Setting | Default | Description |
 | :--- | :--- | :--- |
-| `rtlSchematic.yosysPath` | `~/oss-cad-suite/bin/yosys` | Path to the `yosys` binary. A leading `~` is expanded. |
-| `rtlSchematic.slangPath` | `""` | Path to `slang`. Leave empty to auto-detect next to `yosys`, in a standard install location, or on `PATH`. |
-| `rtlSchematic.ghdlPath` | `""` | Path to `ghdl`. Leave empty to auto-detect next to `yosys`, in a standard install location, or on `PATH`. |
-| `rtlSchematic.dotPath` | `""` | Path to Graphviz `dot`. Leave empty to auto-detect next to `yosys`, in a standard install location, or on `PATH`. |
-| `rtlSchematic.enableLinting` | `true` | Enable real-time project-wide SystemVerilog/Verilog linting (`slang`) and VHDL linting (`ghdl`). |
-| `rtlSchematic.lintOnOpen` | `true` | Automatically run compiler linting when opening an HDL file (in addition to on save). |
-| `rtlSchematic.showCodeLenses` | `true` | Show `Open Schematic` and reference-count Code Lenses above `module`, `entity`, and `interface` declarations. |
-| `rtlSchematic.hideClkRstByDefault` | `false` | Hide clock and reset nets by default when opening a schematic. |
+| `rtlStudio.yosysPath` | `~/oss-cad-suite/bin/yosys` | Path to the `yosys` binary (Global Setting). A leading `~` is expanded. |
+| `rtlStudio.slangPath` | `""` | Path to `slang` (Global Setting). Leave empty to auto-detect next to `yosys`, in a standard install location, or on `PATH`. |
+| `rtlStudio.ghdlPath` | `""` | Path to `ghdl` (Global Setting). Leave empty to auto-detect next to `yosys`, in a standard install location, or on `PATH`. |
+| `rtlStudio.dotPath` | `""` | Path to Graphviz `dot` (Global Setting). Leave empty to auto-detect next to `yosys`, in a standard install location, or on `PATH`. |
+| `rtlStudio.enableLinting` | `true` | Enable real-time project-wide SystemVerilog/Verilog linting (`slang`) and VHDL linting (`ghdl`). |
+| `rtlStudio.lintOnOpen` | `true` | Automatically run compiler linting when opening an HDL file (in addition to on save). |
+| `rtlStudio.showCodeLenses` | `true` | Show `Open Schematic` and reference-count Code Lenses above `module`, `entity`, and `interface` declarations. |
+| `rtlStudio.hideClkRstByDefault` | `false` | Hide clock and reset nets by default when opening a schematic. |
+| `rtlStudio.ghdlCompileArgs` | `""` | Extra CLI arguments passed to GHDL during compilation (`-a`/`-e`/`-s` and `yosys -m ghdl`) (Global Setting). |
+| `rtlStudio.ghdlSimArgs` | `""` | Extra CLI arguments passed to GHDL during simulation (`ghdl -r`, e.g. `--stop-time=10us --wave=sim.ghw`) (Global Setting). |
+| `rtlStudio.verilatorCompileArgs` | `""` | Extra CLI arguments passed to Verilator during compilation (e.g. `--trace-fst -Wno-WIDTHEXPAND`) (Global Setting). |
+| `rtlStudio.verilatorSimArgs` | `""` | Extra CLI arguments passed to the compiled Verilator simulation binary (e.g. `+verilator+seed+42`) (Global Setting). |
+| `rtlStudio.slangCompileArgs` | `""` | Extra CLI arguments passed to Slang during compilation, linting, and elaboration (e.g. `-DDEBUG=1 -Irtl/inc`) (Global Setting). |
+| `rtlStudio.slangSimArgs` | `""` | Extra CLI arguments passed to Slang during simulation / testbench analysis (Global Setting). |
+| `rtlStudio.yosysCompileArgs` | `""` | Extra CLI arguments passed to Yosys during compilation / synthesis elaboration (e.g. `-q -v 2`) (Global Setting). |
+| `rtlStudio.yosysSimArgs` | `""` | Extra CLI arguments passed to Yosys during simulation (`sim` pass, e.g. `-n 100 -clock clk`) (Global Setting). |
 
 ### Settings File (single source of truth)
 
@@ -130,6 +138,6 @@ never set are left out rather than written back as empty strings.
 ## Quick Start
 
 1. Open any SystemVerilog (`.sv`), Verilog (`.v`), or VHDL (`.vhd`) project in VS Code.
-2. Watch the bottom status bar (**RTL Studio**) — indexing completes asynchronously in the background so menus and navigation are available immediately.
-3. Click the **circuit-board icon** in the editor title bar (or click **Open Schematic** above any module) to launch the interactive schematic viewer.
-4. Right-click any signal, block, or instantiation in your HDL editor and choose **View in RTL Block Diagram** to cross-probe directly into the schematic.
+2. Watch the bottom status bar (**RTLStudio**) — indexing completes asynchronously in the background so menus and navigation are available immediately.
+3. Click the **circuit-board icon** in the editor title bar (or click **Open Schematic** above any module) to launch the interactive block diagram.
+4. Right-click any signal, block, or instantiation in your HDL editor and choose **RTLStudio: View in Block Diagram** to cross-probe directly into the diagram.

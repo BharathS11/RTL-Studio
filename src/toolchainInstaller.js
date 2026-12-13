@@ -28,16 +28,16 @@ function resolveEffectiveYosysPath(configuredPath) {
 }
 
 /**
- * Read every toolchain location from the `rtlSchematic.*` settings.
+ * Read every toolchain location from the `rtlStudio.*` settings.
  * @returns {{ yosys: string, slang: string, ghdl: string, dot: string, binDir: string }}
  */
 function readToolchainSettings() {
-  const cfg = vscode.workspace.getConfiguration('rtlSchematic');
+  const cfg = vscode.workspace.getConfiguration('rtlStudio');
   return toolPaths.resolveToolchain({
-    'rtlSchematic.yosysPath': cfg.get('yosysPath', ''),
-    'rtlSchematic.slangPath': cfg.get('slangPath', ''),
-    'rtlSchematic.ghdlPath': cfg.get('ghdlPath', ''),
-    'rtlSchematic.dotPath': cfg.get('dotPath', '')
+    'rtlStudio.yosysPath': cfg.get('yosysPath', ''),
+    'rtlStudio.slangPath': cfg.get('slangPath', ''),
+    'rtlStudio.ghdlPath': cfg.get('ghdlPath', ''),
+    'rtlStudio.dotPath': cfg.get('dotPath', '')
   });
 }
 
@@ -129,10 +129,10 @@ function resolveYosysFromUserSelection(selectedPath) {
 }
 
 /**
- * Save rtlSchematic.yosysPath in VS Code global configuration.
+ * Save rtlStudio.yosysPath in VS Code global configuration.
  */
 async function saveYosysPath(yosysPath) {
-  const cfg = vscode.workspace.getConfiguration('rtlSchematic');
+  const cfg = vscode.workspace.getConfiguration('rtlStudio');
   if (typeof cfg.update === 'function') {
     const target = (vscode.ConfigurationTarget && vscode.ConfigurationTarget.Global) || 1;
     await cfg.update('yosysPath', yosysPath, target);
@@ -142,7 +142,7 @@ async function saveYosysPath(yosysPath) {
 /**
  * Resolve all 4 toolchain binaries (`yosys`, `slang`, `ghdl`, `dot`) from the
  * detected or user-selected yosys/tools location and record each discovered
- * location in VS Code Global Settings (`rtlSchematic.yosysPath`, `slangPath`,
+ * location in VS Code Global Settings (`rtlStudio.yosysPath`, `slangPath`,
  * `ghdlPath`, `dotPath`).
  *
  * When `overwrite` is false (auto-detect on startup), existing non-empty Global
@@ -153,7 +153,7 @@ async function saveYosysPath(yosysPath) {
  * @returns {Promise<{ updated: Record<string, string>, resolved: Record<string, string> }>}
  */
 async function saveDetectedToolchainPaths(yosysPath, { logger, overwrite = false } = {}) {
-  const cfg = vscode.workspace.getConfiguration('rtlSchematic');
+  const cfg = vscode.workspace.getConfiguration('rtlStudio');
   const canUpdate = typeof cfg.update === 'function';
   const target = (vscode.ConfigurationTarget && vscode.ConfigurationTarget.Global) || 1;
   const resolved = {};

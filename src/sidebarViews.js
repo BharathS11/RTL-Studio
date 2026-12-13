@@ -357,11 +357,12 @@ function checkToolVersion(binPath, args, extraEnv) {
 }
 
 async function verifyToolchainSetup() {
+  const cfg = vscode.workspace.getConfiguration('rtlStudio');
   const toolchain = toolPaths.resolveToolchain({
-    'rtlSchematic.yosysPath': vscode.workspace.getConfiguration('rtlSchematic').get('yosysPath', ''),
-    'rtlSchematic.slangPath': vscode.workspace.getConfiguration('rtlSchematic').get('slangPath', ''),
-    'rtlSchematic.ghdlPath': vscode.workspace.getConfiguration('rtlSchematic').get('ghdlPath', ''),
-    'rtlSchematic.dotPath': vscode.workspace.getConfiguration('rtlSchematic').get('dotPath', '')
+    'rtlStudio.yosysPath': cfg.get('yosysPath', ''),
+    'rtlStudio.slangPath': cfg.get('slangPath', ''),
+    'rtlStudio.ghdlPath': cfg.get('ghdlPath', ''),
+    'rtlStudio.dotPath': cfg.get('dotPath', '')
   });
   const yosysPath = resolveEffectiveYosysPath(toolchain.yosys);
   const ghdlEnv = toolPaths.buildToolEnv({ binDir: toolPaths.binDirOf(yosysPath) });
@@ -388,7 +389,7 @@ async function verifyToolchainSetup() {
   return results;
 }
 
-const GLOBAL_TOOL_KEYS = new Set(['yosysPath', 'slangPath', 'ghdlPath', 'dotPath']);
+const GLOBAL_TOOL_KEYS = new Set(['yosysPath', 'slangPath', 'ghdlPath', 'dotPath', ...TOOL_ARG_KEYS]);
 
 class ConfigurationWebviewProvider {
   constructor(context, projectManager, getYosysPath, options = {}) {
@@ -406,7 +407,7 @@ class ConfigurationWebviewProvider {
     // The settings file is the single source of truth; VS Code configuration is the
     // input channel that feeds it (captured on activation and on every change).
     const settings = this.pm.getSettings();
-    const cfg = vscode.workspace.getConfiguration('rtlSchematic');
+    const cfg = vscode.workspace.getConfiguration('rtlStudio');
     const stds = typeof this.pm.getLanguageStandards === 'function'
       ? this.pm.getLanguageStandards()
       : {};
@@ -414,7 +415,7 @@ class ConfigurationWebviewProvider {
     const savedToolArgs = (settings && settings.toolArgs) || {};
     const toolArgsOut = {};
     for (const key of TOOL_ARG_KEYS) {
-      toolArgsOut[key] = savedToolArgs[key] || cfg.get(key, '') || '';
+      toolArgsOut[key] = cfg.get(key, '') || savedToolArgs[key] || '';
     }
     return {
       yosysPath: resolveEffectiveYosysPath(settings.toolchain.yosysPath || cfg.get('yosysPath', '')),
@@ -452,7 +453,7 @@ class ConfigurationWebviewProvider {
       if (msg.type === 'ready') {
         this.refresh();
       } else if (msg.type === 'updateSetting') {
-        const cfg = vscode.workspace.getConfiguration('rtlSchematic');
+        const cfg = vscode.workspace.getConfiguration('rtlStudio');
         const target = GLOBAL_TOOL_KEYS.has(msg.key)
           ? vscode.ConfigurationTarget.Global
           : vscode.ConfigurationTarget.Workspace;
@@ -485,7 +486,7 @@ class ConfigurationWebviewProvider {
       } else if (msg.type === 'checkUpdates') {
         await vscode.commands.executeCommand('rtlStudio.checkForUpdates');
       } else if (msg.type === 'openGlobalSettings') {
-        await vscode.commands.executeCommand('workbench.action.openSettings', 'rtlSchematic');
+        await vscode.commands.executeCommand('workbench.action.openSettings', 'rtlStudio');
       } else if (msg.type === 'exportSettings') {
         await vscode.commands.executeCommand('rtlStudio.exportSettings');
       } else if (msg.type === 'loadSettings') {
@@ -673,5 +674,6 @@ module.exports = {
   TestbenchesTreeProvider,
   TestbenchOutputTreeProvider,
   ConfigurationWebviewProvider,
+  GLOBAL_TOOL_KEYS,
   verifyToolchainSetup
 };

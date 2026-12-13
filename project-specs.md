@@ -1,6 +1,6 @@
-# RTL Studio — Project Overview & Detailed Design Specification
+# RTLStudio — Project Overview & Detailed Design Specification
 
-> **Purpose:** Self-contained engineering handoff and architecture specification for any AI agent or developer taking over work on **RTL Studio (HDL IDE + Schematic Viewer)**. Reading this document provides everything needed to understand the project from its initial release (`0.1.0`) to the current state (`0.8.5`), locate all files, understand dependencies and dataflows, run tests, avoid known pitfalls, and ship new releases.
+> **Purpose:** Self-contained engineering handoff and architecture specification for any AI agent or developer taking over work on **RTLStudio**. Reading this document provides everything needed to understand the project from its initial release (`0.1.0`) to the current state (`0.8.18`), locate all files, understand dependencies and dataflows, run tests, avoid known pitfalls, and ship new releases.
 
 ---
 
@@ -8,19 +8,19 @@
 
 | Field | Value |
 | :--- | :--- |
-| **Display Name** | RTL Studio (HDL IDE + Schematic Viewer) |
+| **Display Name** | RTLStudio |
 | **Package Name** | `rtl-studio` |
 | **Publisher** | `2siliconai` |
 | **Repository Directory** | `/Users/manojv/Documents/git_repos/RTL-Studio` |
 | **Git Remote** | `https://github.com/fpga2K/RTL-Studio.git` (branch: `main`) |
 | **License** | MIT |
 | **VS Code Engine** | `^1.80.0` |
-| **Current Version** | `0.8.13` |
+| **Current Version** | `0.8.18` |
 | **Runtime npm Dependencies** | **Zero** (no `dependencies` or `node_modules`; pure Node.js built-ins + `vscode` API) |
 | **Extension Dependency** | `lramseyer.vaporview` (for `.fst`, `.vcd`, `.ghw` waveform viewing) |
 
-### What RTL Studio Does
-RTL Studio is a VS Code IDE extension and interactive schematic viewer for **SystemVerilog-2023**, **Verilog-2005**, and **VHDL-2019**:
+### What RTLStudio Does
+RTLStudio is a VS Code HDL IDE extension with interactive block diagrams for **SystemVerilog-2023**, **Verilog-2005**, and **VHDL-2019**:
 - TextMate syntax highlighting and language configurations for SV, Verilog, and VHDL.
 - Project-wide asynchronous HDL indexing and 13 VS Code language providers (Go to Definition/Declaration/Implementation, Find References, Hover, Document/Workspace Symbols, Document Highlight, Rename, Autocomplete with auto-instantiation snippets, Signature Help, CodeLens, Folding, Formatting).
 - Real-time debounced linting via `slang` (SV/Verilog) and `ghdl -s --std=08 -fsynopsys` (VHDL, project-wide).
@@ -81,7 +81,7 @@ All paths below are relative to the repository root (`/Users/manojv/Documents/RT
 | `src/vhdlTbRunner.js` | ~15 KB | Structural/testbench schematic fallback for non-synthesizable VHDL testbenches (`elaborateVhdlTestbench`). Parses VHDL component/entity `port map` instantiations, processes (clock gen, stimulus, monitor), and signal nets; attaches `defSrc` to DUTs so double-clicking dives into RTL. |
 | `src/settingsStore.js` | ~5 KB | Single source of truth for locations and parameters. Reads/writes the `settings` block of `.rtl-studio.json` (`toolchain`, `parameters`, `test`), merges partial updates without dropping other entries, and normalizes unknown keys. |
 | `src/hdlSourceIndex.js` | ~4 KB | Back-annotation of schematic elements to source lines for designs whose toolchain exports no positions (GHDL). `indexFile()` maps every identifier to a line and records its enclosing process; `HdlSourceIndex.find()` prefers the driving assignment, then the declaration, then an instance label. |
-| `src/toolPaths.js` | ~4 KB | Pure (no `vscode` import) toolchain path resolver shared by the extension and both test suites: `resolveToolPath` / `resolveToolchain` / `toolCandidates` / `buildToolEnv` / `expandHome`. Resolution order is the tool's own `rtlSchematic.*Path` setting, then the sibling of `rtlSchematic.yosysPath`, then well-known install dirs under the home folder, then `PATH`. No machine-specific absolute path appears in any source file. |
+| `src/toolPaths.js` | ~4 KB | Pure (no `vscode` import) toolchain path resolver shared by the extension and both test suites: `resolveToolPath` / `resolveToolchain` / `toolCandidates` / `buildToolEnv` / `expandHome`. Resolution order is the tool's own `rtlStudio.*Path` setting, then the sibling of `rtlStudio.yosysPath`, then well-known install dirs under the home folder, then `PATH`. No machine-specific absolute path appears in any source file. |
 | `src/toolchainInstaller.js` | ~13 KB | Cross-platform OSS CAD Suite path resolution (`~/oss-cad-suite/bin/yosys` default), auto-detection across common install locations, `checkYosysAvailable`, `checkGhdlAvailable`, interactive folder picker, and automated execution of `scripts/install-deps.sh` / `.ps1`. |
 | `src/autoUpdater.js` | ~11 KB | 24h throttled GitHub update checker (`checkForUpdates`). Queries GitHub Releases API for `fpga2K/RTL-Studio` (with `main` branch `package.json` fallback), downloads `.vsix` asset (or builds from source archive via `build_vsix.py`), and installs it into VS Code with a reload prompt. |
 | `src/hdlHierarchyView.js` | ~6.5 KB | `HdlHierarchyProvider` TreeDataProvider for the **Hierarchy** sidebar view. Computes root design units, supports persistent top-level selection (hides all other roots, expands selected top with green `pass-filled` icon + `(Top)` badge), supports `searchQuery` filtering and `getSearchableUnits()`. |
@@ -115,7 +115,7 @@ All paths below are relative to the repository root (`/Users/manojv/Documents/RT
 2. All commands and 13 language providers register synchronously (`0 ms` delay) so right-click menus, CodeLens, and sidebar icons work immediately.
 3. Heavy work runs asynchronously in the background after activation returns:
    - `index.indexWorkspaceAsync()` scans workspace folders in small async chunks (`setImmediate` yields) without blocking the extension host.
-   - Active document linting triggers if `rtlSchematic.lintOnOpen` is enabled.
+   - Active document linting triggers if `rtlStudio.lintOnOpen` is enabled.
    - `toolchainInstaller` checks if `yosys` (and `ghdl` for VHDL) is available; if missing, prompts the user to locate or auto-install OSS CAD Suite.
    - `autoUpdater` runs a non-blocking, 24h-throttled GitHub Releases check.
 
@@ -154,7 +154,7 @@ When the user triggers **Open Schematic** (editor title bar, CodeLens, context m
 - `searchQuery` filters visible units case-insensitively.
 
 ### 4.4 Real-Time Linting (`src/hdlDiagnostics.js`)
-- Debounced on file open, save, and edit (when `rtlSchematic.enableLinting` is `true`).
+- Debounced on file open, save, and edit (when `rtlStudio.enableLinting` is `true`).
 - **SV/Verilog:** runs `slang` with project include dirs and file list; parses `file:line:col: error|warning: msg`.
 - **VHDL:** runs `ghdl -s --std=08 -fsynopsys` over the project's VHDL sources (with `GHDL_PREFIX` env); parses `file:line:col: error|warning: msg` and attributes each diagnostic to its own file.
 - Diagnostics are published to VS Code's Problems panel and cleared/updated cleanly per file.
@@ -191,8 +191,8 @@ If no location can be resolved the extension shows *"No source location recorded
 ### Required External Tools
 1. **OSS CAD Suite** (provides `yosys`, `slang`, `dot`, `ghdl`, and `lib/ghdl` runtime libraries):
    - Default path resolved by `src/toolchainInstaller.js`: `~/oss-cad-suite/bin/yosys` (Windows: `%USERPROFILE%\oss-cad-suite\bin\yosys.exe`).
-   - **Local macOS workstation install:** `~/Documents/git_repos/oss-cad-suite` (OSS CAD Suite `2026-12-08`, `darwin-arm64`, Yosys `0.71+218`, slang `12.1.0`, GHDL `7.0.0-dev`, Graphviz `dot`). No path is hardcoded anywhere: the extension reads `rtlSchematic.{yosys,slang,ghdl,dot}Path`, and the test suites read `RTL_STUDIO_YOSYS`, `RTL_STUDIO_SLANG`, `RTL_STUDIO_GHDL`, `RTL_STUDIO_DOT`, `RTL_STUDIO_TOOLCHAIN_BIN`, and `RTL_STUDIO_RTL_PROJECT` (see `test/testEnv.js`).
-   - All tool binaries are resolved by `src/toolPaths.js` in this order: the tool's own setting, the sibling of `rtlSchematic.yosysPath`, a well-known install directory under the home folder, then `PATH`. Nothing falls back to a machine-specific absolute path.
+   - **Local macOS workstation install:** `~/Documents/git_repos/oss-cad-suite` (OSS CAD Suite `2026-12-08`, `darwin-arm64`, Yosys `0.71+218`, slang `12.1.0`, GHDL `7.0.0-dev`, Graphviz `dot`). No path is hardcoded anywhere: the extension reads `rtlStudio.{yosys,slang,ghdl,dot}Path`, and the test suites read `RTL_STUDIO_YOSYS`, `RTL_STUDIO_SLANG`, `RTL_STUDIO_GHDL`, `RTL_STUDIO_DOT`, `RTL_STUDIO_TOOLCHAIN_BIN`, and `RTL_STUDIO_RTL_PROJECT` (see `test/testEnv.js`).
+   - All tool binaries are resolved by `src/toolPaths.js` in this order: the tool's own setting, the sibling of `rtlStudio.yosysPath`, a well-known install directory under the home folder, then `PATH`. Nothing falls back to a machine-specific absolute path.
    - **Settings file:** the resolved locations and parameters are mirrored into the `settings` block of `.rtl-studio.json` (written on activation and on every configuration change). Extensions and tests both read that block as the single source of truth.
 2. **VaporView VS Code Extension (`lramseyer.vaporview`):**
    - Declared in `package.json` under `extensionDependencies`. Used to open `.fst`, `.vcd`, and `.ghw` waveform dumps from **Testbenches - Output**.
@@ -207,14 +207,21 @@ If no location can be resolved the extension shows *"No source location recorded
 
 ## 6. Configuration, Views & Commands (`package.json`)
 
-### Extension Settings (`rtlSchematic.*`)
-| Setting | Type | Default | Description |
-| :--- | :---: | :---: | :--- |
-| `rtlSchematic.yosysPath` | `string` | `""` | Path to Yosys binary (empty defaults to `~/oss-cad-suite/bin/yosys`). |
-| `rtlSchematic.enableLinting` | `boolean` | `true` | Real-time `slang` (SV/V) and `ghdl` (VHDL) linting. |
-| `rtlSchematic.lintOnOpen` | `boolean` | `true` | Auto-lint HDL files on open/save. |
-| `rtlSchematic.showCodeLenses` | `boolean` | `true` | Show `Open Schematic` and reference count CodeLenses. |
-| `rtlSchematic.hideClkRstByDefault` | `boolean` | `false` | Hide clock/reset nets when opening a schematic. |
+### Extension Settings (`rtlStudio.*`)
+| Setting | Type | Scope | Default | Description |
+| :--- | :---: | :---: | :---: | :--- |
+| `rtlStudio.yosysPath` | `string` | `application` | `""` | Path to Yosys binary (empty defaults to `~/oss-cad-suite/bin/yosys`). |
+| `rtlStudio.slangPath` | `string` | `application` | `""` | Path to Slang binary. |
+| `rtlStudio.ghdlPath` | `string` | `application` | `""` | Path to GHDL binary. |
+| `rtlStudio.dotPath` | `string` | `application` | `""` | Path to Graphviz `dot` binary. |
+| `rtlStudio.enableLinting` | `boolean` | `window` | `true` | Real-time `slang` (SV/V) and `ghdl` (VHDL) linting. |
+| `rtlStudio.lintOnOpen` | `boolean` | `window` | `true` | Auto-lint HDL files on open/save. |
+| `rtlStudio.showCodeLenses` | `boolean` | `window` | `true` | Show `Open Schematic` and reference count CodeLenses. |
+| `rtlStudio.hideClkRstByDefault` | `boolean` | `window` | `false` | Hide clock/reset nets when opening a schematic. |
+| `rtlStudio.ghdlCompileArgs` / `ghdlSimArgs` | `string` | `application` | `""` | Extra GHDL compilation & simulation CLI arguments. |
+| `rtlStudio.verilatorCompileArgs` / `verilatorSimArgs` | `string` | `application` | `""` | Extra Verilator compilation & simulation CLI arguments. |
+| `rtlStudio.slangCompileArgs` / `slangSimArgs` | `string` | `application` | `""` | Extra Slang compilation & simulation CLI arguments. |
+| `rtlStudio.yosysCompileArgs` / `yosysSimArgs` | `string` | `application` | `""` | Extra Yosys compilation & simulation CLI arguments. |
 
 ### Sidebar Views (`viewsContainers.activitybar` id: `rtlStudio`)
 1. `rtlStudio.projectsView` — **Projects**

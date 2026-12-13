@@ -95,16 +95,34 @@ test('buildVerilatorCompileArgs and buildGhdlSimArgs construct expected command 
   ]);
 });
 
-test('package.json declares compile and simulation extra argument settings for every tool', () => {
+test('package.json declares compile and simulation extra argument settings as Global Settings under rtlStudio.*', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(EXT_ROOT, 'package.json'), 'utf8'));
+  assert.equal(pkg.displayName, 'RTLStudio');
+  assert.equal(pkg.contributes.configuration.title, 'RTLStudio');
+  assert.equal(pkg.contributes.viewsContainers.activitybar[0].title, 'RTLStudio');
+
   const props = pkg.contributes.configuration.properties;
+  const legacyKeys = Object.keys(props).filter(k => k.startsWith('rtlSchematic.'));
+  assert.deepEqual(legacyKeys, [], `No rtlSchematic.* settings should remain in package.json: ${legacyKeys.join(', ')}`);
+
   for (const key of toolArgs.TOOL_ARG_KEYS) {
-    const fullKey = `rtlSchematic.${key}`;
+    const fullKey = `rtlStudio.${key}`;
     assert.ok(props[fullKey], `Missing package.json configuration property: ${fullKey}`);
     assert.equal(props[fullKey].type, 'string');
     assert.equal(props[fullKey].default, '');
+    assert.equal(props[fullKey].scope, 'application', `${fullKey} must be scoped to Global Settings (application)`);
     assert.ok(typeof props[fullKey].description === 'string' && props[fullKey].description.length > 10);
   }
+});
+
+test('RTLStudio branding replaces RTL Schematic Viewer in menus and documentation', () => {
+  for (const rel of ['package.json', 'README.md', 'USER_GUIDE.md']) {
+    const content = fs.readFileSync(path.join(EXT_ROOT, rel), 'utf8');
+    assert.ok(!/schematic viewer/i.test(content), `${rel} should not reference "Schematic Viewer"`);
+  }
+  const sidebarSrc = fs.readFileSync(path.join(EXT_ROOT, 'src', 'sidebarViews.js'), 'utf8');
+  assert.ok(sidebarSrc.includes('...TOOL_ARG_KEYS'), 'GLOBAL_TOOL_KEYS in sidebarViews.js must include all TOOL_ARG_KEYS');
+  assert.ok(sidebarSrc.includes("'rtlStudio'"), 'sidebarViews.js should target rtlStudio settings section');
 });
 
 test('settingsStore and RtlProjectManager persist toolArgs cleanly', () => {
@@ -130,10 +148,10 @@ test('settingsStore and RtlProjectManager persist toolArgs cleanly', () => {
     assert.equal(s.toolArgs.yosysSimArgs, '');
 
     const flat = settingsStore.toConfigKeys(s);
-    assert.equal(flat['rtlSchematic.ghdlCompileArgs'], '-frelaxed -gN=8');
-    assert.equal(flat['rtlSchematic.ghdlSimArgs'], '--stop-time=1us');
-    assert.equal(flat['rtlSchematic.verilatorCompileArgs'], '--trace-fst');
-    assert.equal(flat['rtlSchematic.verilatorSimArgs'], '+seed=7');
+    assert.equal(flat['rtlStudio.ghdlCompileArgs'], '-frelaxed -gN=8');
+    assert.equal(flat['rtlStudio.ghdlSimArgs'], '--stop-time=1us');
+    assert.equal(flat['rtlStudio.verilatorCompileArgs'], '--trace-fst');
+    assert.equal(flat['rtlStudio.verilatorSimArgs'], '+seed=7');
 
     const roundtrip = settingsStore.fromConfigKeys(flat);
     assert.deepEqual(roundtrip.toolArgs, s.toolArgs);

@@ -552,7 +552,7 @@ function registerHdlLanguageFeatures(context, index) {
   // 11. Code Lenses above every module, entity, and interface
   subs.push(vscode.languages.registerCodeLensProvider(HDL_SELECTOR, {
     provideCodeLenses(doc) {
-      const cfg = vscode.workspace.getConfiguration('rtlSchematic');
+      const cfg = vscode.workspace.getConfiguration('rtlStudio');
       if (cfg.get('showCodeLenses', true) === false) return [];
       index.ensureProjectIndexed(doc.uri.fsPath);
       const syms = index.getFileSymbols(doc.uri.fsPath);

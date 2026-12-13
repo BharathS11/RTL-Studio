@@ -28,7 +28,7 @@
 const fs = require('fs');
 const { TOOL_ARG_KEYS, normalizeToolArgs } = require('./toolArgs');
 
-const SETTINGS_SECTION = 'rtlSchematic';
+const SETTINGS_SECTION = 'rtlStudio';
 
 /** Tool location keys, each overridable by the user. */
 const TOOL_KEYS = ['yosysPath', 'slangPath', 'ghdlPath', 'dotPath'];

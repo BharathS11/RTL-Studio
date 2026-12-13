@@ -1,6 +1,6 @@
-# RTL Studio User Guide
+# RTLStudio User Guide
 
-**RTL Studio** is a Visual Studio Code extension for **SystemVerilog (IEEE 1800-2023)**, **Verilog (IEEE 1364-2005)**, and **VHDL (IEEE 1076-2019)** development. It combines HDL code navigation, real-time compiler linting (`slang` and `ghdl`), project and library management, interactive RTL/testbench schematics (`yosys` + `dot`), testbench checks, and `.fst` waveform viewing (**VaporView**).
+**RTLStudio** is a Visual Studio Code extension for **SystemVerilog (IEEE 1800-2023)**, **Verilog (IEEE 1364-2005)**, and **VHDL (IEEE 1076-2019)** development. It combines HDL code navigation, real-time compiler linting (`slang` and `ghdl`), project and library management, interactive RTL/testbench block diagrams (`yosys` + `dot`), testbench checks, and `.fst` waveform viewing (**VaporView**).
 
 ---
 
@@ -30,14 +30,14 @@ code --install-extension lramseyer.vaporview
 ```
 
 ### Automated Toolchain Setup (First Launch)
-When you reload VS Code and open a workspace, RTL Studio automatically checks whether `yosys` is already available in:
-1. Your configured `rtlSchematic.yosysPath` setting
+When you reload VS Code and open a workspace, RTLStudio automatically checks whether `yosys` is already available in:
+1. Your configured `rtlStudio.yosysPath` setting
 2. Your home directory (`~/oss-cad-suite/bin/yosys`)
 3. Your system `PATH`
 4. Standard locations (`~/Documents/oss-cad-suite`, `/opt/oss-cad-suite`, `/usr/local/oss-cad-suite`)
 
-If OSS CAD Suite is not found, RTL Studio prompts you with three options:
-- **Install Dependencies** — opens a folder picker defaulting to your home directory (`/home/<username>` on Linux, `/Users/<username>` on macOS, `%USERPROFILE%` on Windows), downloads the latest [YosysHQ/oss-cad-suite-build](https://github.com/YosysHQ/oss-cad-suite-build/releases) into `<selected-dir>/oss-cad-suite`, clears macOS quarantine attributes automatically, and configures `rtlSchematic.yosysPath`.
+If OSS CAD Suite is not found, RTLStudio prompts you with three options:
+- **Install Dependencies** — opens a folder picker defaulting to your home directory (`/home/<username>` on Linux, `/Users/<username>` on macOS, `%USERPROFILE%` on Windows), downloads the latest [YosysHQ/oss-cad-suite-build](https://github.com/YosysHQ/oss-cad-suite-build/releases) into `<selected-dir>/oss-cad-suite`, clears macOS quarantine attributes automatically, and configures `rtlStudio.yosysPath`.
 - **Locate Existing...** — lets you select an existing `oss-cad-suite` directory, its `bin/` folder, or the `yosys` binary directly.
 - **Later** — dismisses the startup prompt (you can re-run setup anytime via **Install / Locate Toolchain** in the sidebar).
 
@@ -79,14 +79,15 @@ Under **Watchers**, click **`+`** to track additional folders or filelists assoc
 
 ### Extension Settings & Configuration
 In the **Extension Settings & Configuration** panel, you can adjust settings inline or manage configurations:
-- **Tool binaries (`yosys`, `slang`, `ghdl`, `dot`):** Each has its own setting (`rtlSchematic.yosysPath`, `rtlSchematic.slangPath`, `rtlSchematic.ghdlPath`, `rtlSchematic.dotPath`). Leave a field empty to auto-detect that tool next to `yosys`, in a standard OSS CAD Suite location, or on `PATH`. A leading `~` is expanded in every path.
-- **Real-Time Linting (`rtlSchematic.enableLinting`):** Enable/disable background `slang` and `ghdl` linting.
-- **Lint on File Open (`rtlSchematic.lintOnOpen`):** Automatically lint HDL files when opened (in addition to on save).
-- **Show Code Lenses (`rtlSchematic.showCodeLenses`):** Toggle inline `Open Schematic` and reference-count links above modules, interfaces, and entities.
-- **Hide clk/rst by Default (`rtlSchematic.hideClkRstByDefault`):** Start schematics with clock and reset nets hidden.
+- **Tool binaries (`yosys`, `slang`, `ghdl`, `dot`):** Each has its own Global Setting (`rtlStudio.yosysPath`, `rtlStudio.slangPath`, `rtlStudio.ghdlPath`, `rtlStudio.dotPath`). Leave a field empty to auto-detect that tool next to `yosys`, in a standard OSS CAD Suite location, or on `PATH`. A leading `~` is expanded in every path.
+- **Extra Tool Arguments (Global Settings):** Configure separate compilation and simulation CLI arguments for GHDL (`rtlStudio.ghdlCompileArgs` / `rtlStudio.ghdlSimArgs`), Verilator (`rtlStudio.verilatorCompileArgs` / `rtlStudio.verilatorSimArgs`), Slang (`rtlStudio.slangCompileArgs` / `rtlStudio.slangSimArgs`), and Yosys (`rtlStudio.yosysCompileArgs` / `rtlStudio.yosysSimArgs`). Stored in VS Code's Global Settings menu and automatically appended to compilation and simulation commands when set.
+- **Real-Time Linting (`rtlStudio.enableLinting`):** Enable/disable background `slang` and `ghdl` linting.
+- **Lint on File Open (`rtlStudio.lintOnOpen`):** Automatically lint HDL files when opened (in addition to on save).
+- **Show Code Lenses (`rtlStudio.showCodeLenses`):** Toggle inline `Open Schematic` and reference-count links above modules, interfaces, and entities.
+- **Hide clk/rst by Default (`rtlStudio.hideClkRstByDefault`):** Start schematics with clock and reset nets hidden.
 - **Settings file:** Every change above is written to the `settings` block of `.rtl-studio.json` in your workspace root, which acts as the single source of truth for locations and parameters.
 - **Export Settings / Load Settings:** Save or restore your combined project and extension settings as a portable JSON file.
-- **Open Global Settings Menu:** Jump directly to VS Code's full Settings UI filtered to `rtlSchematic`.
+- **Open Global Settings Menu:** Jump directly to VS Code's full Settings UI filtered to `rtlStudio`.
 
 ---
 
@@ -115,9 +116,9 @@ Supported across SystemVerilog-2023, Verilog-2005, and VHDL-2019:
 
 ## 4. Interactive RTL & Testbench Schematics
 
-### Opening a Schematic
-You can launch the schematic viewer from four places:
-1. Click the **RTL Studio schematic icon** in the top-right title bar of an open `.sv` or `.v` editor.
+### Opening a Block Diagram
+You can launch the interactive block diagram from four places:
+1. Click the **RTLStudio diagram icon** in the top-right title bar of an open `.sv`, `.v`, or `.vhd` editor.
 2. Click the **`Open Schematic`** CodeLens directly above any `module` declaration.
 3. Hover over any module in the **Hierarchy** or **Testbenches** sidebar view and click its inline schematic icon.
 4. Hover over a SystemVerilog/Verilog file in **Project Settings: Sources & Libraries** and click its inline schematic icon.
@@ -155,7 +156,7 @@ You can launch the schematic viewer from four places:
 
 | Issue | Resolution |
 | :--- | :--- |
-| **Toolchain tools show `✗ Not found` in Verify Setup** | Click **Install / Locate Toolchain** in **Extension Settings & Configuration**, or verify `rtlSchematic.yosysPath` points to `<oss-cad-suite>/bin/yosys`. |
+| **Toolchain tools show `✗ Not found` in Verify Setup** | Click **Install / Locate Toolchain** in **Extension Settings & Configuration**, or verify `rtlStudio.yosysPath` points to `<oss-cad-suite>/bin/yosys`. |
 | **Schematics or linting don't report errors** | Open **View → Output → RTL Studio** to inspect the exact `yosys`, `slang`, or `ghdl` command and stderr output. |
 | **`.fst` file opens as binary/text instead of a waveform** | Install the **VaporView** extension (`code --install-extension lramseyer.vaporview`) and reload VS Code. |
 | **Missing include/package errors during linting or elaboration** | Add your RTL source folders or import your `filelist.f` under **Project Settings: Sources & Libraries** so packages and interfaces are compiled first. |

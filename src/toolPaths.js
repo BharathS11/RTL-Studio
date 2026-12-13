@@ -19,12 +19,12 @@ const path = require('path');
 /** Tools the extension can invoke, paired with the setting key that overrides the location. */
 const TOOLS = ['yosys', 'slang', 'ghdl', 'dot'];
 
-/** Setting keys under the `rtlSchematic` section used to override a tool location. */
+/** Setting keys under the `rtlStudio` section used to override a tool location. */
 const SETTING_KEYS = {
-  yosys: 'rtlSchematic.yosysPath',
-  slang: 'rtlSchematic.slangPath',
-  ghdl: 'rtlSchematic.ghdlPath',
-  dot: 'rtlSchematic.dotPath'
+  yosys: 'rtlStudio.yosysPath',
+  slang: 'rtlStudio.slangPath',
+  ghdl: 'rtlStudio.ghdlPath',
+  dot: 'rtlStudio.dotPath'
 };
 
 /** Platform-correct executable name for a tool. */

@@ -35,7 +35,7 @@ class HdlDiagnosticsManager {
 
   scheduleLint(doc, delayMs = 350, { isOpenEvent = false } = {}) {
     if (!doc || doc.uri.scheme !== 'file') return;
-    const cfg = vscode.workspace.getConfiguration('rtlSchematic');
+    const cfg = vscode.workspace.getConfiguration('rtlStudio');
     if (!cfg.get('enableLinting', true)) return;
     if (isOpenEvent && !cfg.get('lintOnOpen', true)) return;
 
@@ -52,7 +52,7 @@ class HdlDiagnosticsManager {
   }
 
   lintFile(filePath) {
-    const cfg = vscode.workspace.getConfiguration('rtlSchematic');
+    const cfg = vscode.workspace.getConfiguration('rtlStudio');
     if (!cfg.get('enableLinting', true)) {
       this.collection.clear();
       return;
@@ -66,11 +66,11 @@ class HdlDiagnosticsManager {
   }
 
   /**
-   * Resolve a toolchain tool from the `rtlSchematic.*` settings, falling back to
+   * Resolve a toolchain tool from the `rtlStudio.*` settings, falling back to
    * the yosys sibling, a well-known install, or PATH.
    */
   _resolveTool(toolName) {
-    const cfg = vscode.workspace.getConfiguration('rtlSchematic');
+    const cfg = vscode.workspace.getConfiguration('rtlStudio');
     const configured = cfg.get(`${toolName}Path`, '');
     const bin = toolPaths.resolveToolPath(toolName, configured, this.getYosysPath());
     return { bin, isExplicitPath: toolPaths.isExplicitPath(bin) };

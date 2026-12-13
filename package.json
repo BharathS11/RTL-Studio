@@ -1,7 +1,7 @@
 {
   "name": "rtl-studio",
-  "displayName": "RTL Studio (HDL IDE + Schematic Viewer)",
-  "description": "VHDL-2019, Verilog-2005, and SystemVerilog-2023 syntax highlighting, code navigation, real-time slang/ghdl linting, design hierarchy, and interactive RTL/testbench schematic viewer.",
+  "displayName": "RTLStudio",
+  "description": "VHDL-2019, Verilog-2005, and SystemVerilog-2023 syntax highlighting, code navigation, real-time slang/ghdl linting, design hierarchy, and interactive RTL/testbench diagrams.",
   "version": "0.8.17",
   "publisher": "2siliconai",
   "repository": {
@@ -141,7 +141,7 @@
     "commands": [
       {
         "command": "rtlSchematic.openDiagram",
-        "title": "RTL Schematic: Open Block Diagram",
+        "title": "RTLStudio: Open Block Diagram",
         "icon": {
           "light": "media/sidebar-icon-light.svg",
           "dark": "media/sidebar-icon-dark.svg"
@@ -149,7 +149,7 @@
       },
       {
         "command": "rtlSchematic.viewInDiagram",
-        "title": "View in RTL Block Diagram"
+        "title": "RTLStudio: View in Block Diagram"
       },
       {
         "command": "rtlSchematic.setHierarchyTop",
@@ -181,7 +181,7 @@
       },
       {
         "command": "rtlStudio.openSidebar",
-        "title": "RTL Studio: Project & Extension Settings",
+        "title": "RTLStudio: Project & Extension Settings",
         "icon": "$(settings-gear)"
       },
       {
@@ -271,12 +271,12 @@
       },
       {
         "command": "rtlStudio.exportSettings",
-        "title": "Export RTL Studio Settings",
+        "title": "Export RTLStudio Settings",
         "icon": "$(export)"
       },
       {
         "command": "rtlStudio.loadSettings",
-        "title": "Load RTL Studio Settings",
+        "title": "Load RTLStudio Settings",
         "icon": "$(folder-opened)"
       },
       {
@@ -286,12 +286,12 @@
       },
       {
         "command": "rtlStudio.showOutput",
-        "title": "Show RTL Studio Output Log",
+        "title": "Show RTLStudio Output Log",
         "icon": "$(output)"
       },
       {
         "command": "rtlStudio.checkForUpdates",
-        "title": "RTL Studio: Check for Updates (GitHub)",
+        "title": "RTLStudio: Check for Updates (GitHub)",
         "icon": "$(cloud-download)"
       }
     ],
@@ -456,86 +456,94 @@
       ]
     },
     "configuration": {
-      "title": "RTL Studio & Schematic Viewer",
+      "title": "RTLStudio",
       "properties": {
-        "rtlSchematic.yosysPath": {
+        "rtlStudio.yosysPath": {
           "type": "string",
           "default": "",
           "description": "Path to Yosys binary in OSS CAD Suite (defaults to ~/oss-cad-suite/bin/yosys; slang, dot, and ghdl are resolved from the same bin directory)."
         },
-        "rtlSchematic.slangPath": {
+        "rtlStudio.slangPath": {
           "type": "string",
           "default": "",
           "description": "Path to the `slang` binary used for SystemVerilog linting and testbench elaboration. Leave empty to auto-detect next to yosys, in a standard OSS CAD Suite install, or on PATH."
         },
-        "rtlSchematic.ghdlPath": {
+        "rtlStudio.ghdlPath": {
           "type": "string",
           "default": "",
-          "description": "Path to the `ghdl` binary used for VHDL linting and VHDL schematics. Leave empty to auto-detect next to yosys, in a standard OSS CAD Suite install, or on PATH."
+          "description": "Path to the `ghdl` binary used for VHDL linting and VHDL diagrams. Leave empty to auto-detect next to yosys, in a standard OSS CAD Suite install, or on PATH."
         },
-        "rtlSchematic.dotPath": {
+        "rtlStudio.dotPath": {
           "type": "string",
           "default": "",
-          "description": "Path to the Graphviz `dot` binary used for schematic layout. Leave empty to auto-detect next to yosys, in a standard OSS CAD Suite install, or on PATH."
+          "description": "Path to the Graphviz `dot` binary used for diagram layout. Leave empty to auto-detect next to yosys, in a standard OSS CAD Suite install, or on PATH."
         },
-        "rtlSchematic.enableLinting": {
+        "rtlStudio.enableLinting": {
           "type": "boolean",
           "default": true,
           "description": "Enable real-time project-wide SystemVerilog/Verilog linting (slang) and VHDL linting (ghdl)."
         },
-        "rtlSchematic.lintOnOpen": {
+        "rtlStudio.lintOnOpen": {
           "type": "boolean",
           "default": true,
           "description": "Automatically compile/lint SystemVerilog, Verilog, and VHDL files when opened or saved."
         },
-        "rtlSchematic.showCodeLenses": {
+        "rtlStudio.showCodeLenses": {
           "type": "boolean",
           "default": true,
           "description": "Show inline CodeLens actions (Open Schematic, reference counts) above module, interface, and entity declarations."
         },
-        "rtlSchematic.hideClkRstByDefault": {
+        "rtlStudio.hideClkRstByDefault": {
           "type": "boolean",
           "default": false,
-          "description": "Hide clock and reset nets by default when opening an RTL schematic."
+          "description": "Hide clock and reset nets by default when opening an RTL diagram."
         },
-        "rtlSchematic.ghdlCompileArgs": {
+        "rtlStudio.ghdlCompileArgs": {
           "type": "string",
           "default": "",
+          "scope": "application",
           "description": "Extra CLI arguments appended to GHDL compilation/analysis/elaboration commands (e.g. -frelaxed -Wno-hide -gWIDTH=16)."
         },
-        "rtlSchematic.ghdlSimArgs": {
+        "rtlStudio.ghdlSimArgs": {
           "type": "string",
           "default": "",
+          "scope": "application",
           "description": "Extra CLI arguments appended to GHDL simulation commands (`ghdl -r`, e.g. --stop-time=10us --wave=sim.ghw)."
         },
-        "rtlSchematic.verilatorCompileArgs": {
+        "rtlStudio.verilatorCompileArgs": {
           "type": "string",
           "default": "",
+          "scope": "application",
           "description": "Extra CLI arguments appended to Verilator compilation commands (e.g. --trace-fst -Wno-WIDTHEXPAND -DDEBUG=1)."
         },
-        "rtlSchematic.verilatorSimArgs": {
+        "rtlStudio.verilatorSimArgs": {
           "type": "string",
           "default": "",
+          "scope": "application",
           "description": "Extra CLI arguments passed to the compiled Verilator simulation binary (e.g. +verilator+seed+1 +trace)."
         },
-        "rtlSchematic.slangCompileArgs": {
+        "rtlStudio.slangCompileArgs": {
           "type": "string",
           "default": "",
+          "scope": "application",
           "description": "Extra CLI arguments appended to Slang compilation/linting/elaboration commands (e.g. -DDEBUG=1 -Irtl/inc)."
         },
-        "rtlSchematic.slangSimArgs": {
+        "rtlStudio.slangSimArgs": {
           "type": "string",
           "default": "",
+          "scope": "application",
           "description": "Extra CLI arguments appended to Slang simulation/runtime commands."
         },
-        "rtlSchematic.yosysCompileArgs": {
+        "rtlStudio.yosysCompileArgs": {
           "type": "string",
           "default": "",
+          "scope": "application",
           "description": "Extra CLI arguments appended to Yosys compilation/elaboration commands (e.g. -q -v 2)."
         },
-        "rtlSchematic.yosysSimArgs": {
+        "rtlStudio.yosysSimArgs": {
           "type": "string",
           "default": "",
+          "scope": "application",
           "description": "Extra CLI arguments appended to Yosys simulation commands (e.g. -n 100 -clock clk)."
         }
       }
@@ -544,7 +552,7 @@
       "activitybar": [
         {
           "id": "rtlStudio",
-          "title": "RTL Studio",
+          "title": "RTLStudio",
           "icon": "media/sidebar-icon.svg"
         }
       ]
