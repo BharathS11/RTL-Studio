@@ -68,9 +68,27 @@ git add package.json
 git commit -m "Bump version to ${NEW_VER}"
 git push
 
-if [ "$DO_INSTALL" -eq 1 ] && command -v code >/dev/null 2>&1; then
-  echo "[RTL Studio] Installing rtl-studio-${NEW_VER}.vsix into VS Code..."
-  code --install-extension "rtl-studio-${NEW_VER}.vsix" --force
+if [ "$DO_INSTALL" -eq 1 ]; then
+  CODE_BIN=""
+  if command -v code >/dev/null 2>&1; then
+    CODE_BIN="$(command -v code)"
+  elif [ -x "/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code" ]; then
+    CODE_BIN="/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code"
+  elif [ -x "$HOME/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code" ]; then
+    CODE_BIN="$HOME/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code"
+  fi
+
+  if [ -z "$CODE_BIN" ]; then
+    echo "[RTLStudio] ERROR: VS Code CLI ('code') not found on PATH or in /Applications/Visual Studio Code.app." >&2
+    echo "[RTLStudio] Install manually in VS Code: Cmd+Shift+P -> 'Extensions: Install from VSIX...' -> ${REPO_ROOT}/rtl-studio-${NEW_VER}.vsix" >&2
+    exit 1
+  fi
+
+  echo "[RTLStudio] Installing rtl-studio-${NEW_VER}.vsix using ${CODE_BIN}..."
+  "$CODE_BIN" --install-extension "${REPO_ROOT}/rtl-studio-${NEW_VER}.vsix" --force
+  echo "[RTLStudio] Installed extension version:"
+  "$CODE_BIN" --list-extensions --show-versions | grep -i "rtl-studio" || true
+  echo "[RTLStudio] IMPORTANT: Reload VS Code (Cmd+Shift+P -> 'Developer: Reload Window') to load v${NEW_VER}."
 fi
 
-echo "[RTL Studio] Released v${NEW_VER} (GitHub Actions will attach rtl-studio-${NEW_VER}.vsix to Release v${NEW_VER})."
+echo "[RTLStudio] Released v${NEW_VER} (GitHub Actions will attach rtl-studio-${NEW_VER}.vsix to Release v${NEW_VER})."
