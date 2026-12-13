@@ -1,8 +1,9 @@
 # Changelog
 
-## 0.8.21 — Run Simulations in Active Project's `sim/` Subdirectory
+## 0.8.21 — Project `sim/` Directory & Default GHDL `.fst` Waveform Output
+- **Default GHDL `.fst` Waveform Output (`src/toolArgs.js`, `src/extension.js`):** Running a VHDL testbench from the RTLStudio sidebar now always executes the full GHDL analyze (`-a`), elaborate (`-e`), and simulate (`-r`) flow and passes `--fst=<tbName>.fst` by default (unless `rtlStudio.ghdlSimArgs` already specifies `--fst=`, `--vcd=`, `--vcdgz=`, or `--wave=`).
 - **Fix (Simulation Working Directory in `<project_folder>/sim`, `src/projectManager.js`, `src/extension.js`):** Running a testbench/simulation from the RTLStudio sidebar now runs inside `<project_folder>/sim` (automatically created if missing), resolved from the active project's **RTL Source Folders** (or **Libraries**) in Project Settings rather than the VS Code workspace root. `findWaveformFiles()` also scans `<project_folder>/sim` so `.fst`/`.vcd`/`.ghw` waveforms produced there appear automatically in **Testbenches - Output**.
-- **Tests:** Added regression coverage in `test/projectSetup.test.js` for `<project_folder>/sim` resolution and waveform discovery.
+- **Tests:** Added regression coverage in `test/projectSetup.test.js` for `<project_folder>/sim` resolution and waveform discovery, and in `test/toolArgs.test.js` for default `--fst=<tbName>.fst` generation and override preservation.
 
 ## 0.8.20 — Fix Clearing Global Extra Tool Arguments & macOS VSIX Installer
 - **Fix (Clearing/Unsetting Global Extra Tool Arguments, `src/extension.js`, `src/sidebarViews.js`):** Clearing or resetting any `rtlStudio.*CompileArgs` or `rtlStudio.*SimArgs` setting in VS Code's Global Settings menu now immediately takes effect and clears the mirrored value in `.rtl-studio.json`. Previously, `captureSettingsIntoFile()` skipped unset keys and `getToolArgs()` fell back to the stale `.rtl-studio.json` value, causing old flags (such as a previously set `ghdlSimArgs`) to keep being applied after being cleared.

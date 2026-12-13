@@ -84,6 +84,25 @@ test('buildVerilatorCompileArgs and buildGhdlSimArgs construct expected command 
   assert.ok(!vLintArgs.includes('--binary'));
   assert.ok(vLintArgs.includes('--lint-only'));
 
+  const gSimDefault = toolArgs.buildGhdlSimArgs({
+    stdFlag: '--std=08',
+    workArg: ['--work=work'],
+    topModule: 'cpu_tb'
+  });
+  assert.deepEqual(gSimDefault, [
+    '-r', '--std=08', '--work=work', '-fsynopsys', 'cpu_tb', '--fst=cpu_tb.fst'
+  ]);
+
+  const gSimWithStop = toolArgs.buildGhdlSimArgs({
+    stdFlag: '--std=08',
+    workArg: ['--work=work'],
+    topModule: 'cpu_tb',
+    extraSimArgs: ['--stop-time=10us']
+  });
+  assert.deepEqual(gSimWithStop, [
+    '-r', '--std=08', '--work=work', '-fsynopsys', 'cpu_tb', '--fst=cpu_tb.fst', '--stop-time=10us'
+  ]);
+
   const gSim = toolArgs.buildGhdlSimArgs({
     stdFlag: '--std=08',
     workArg: ['--work=work'],

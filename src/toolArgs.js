@@ -201,18 +201,29 @@ function buildVerilatorCompileArgs({ topModule, files, extraCompileArgs = [], ou
 
 /**
  * Build GHDL simulation (`ghdl -r`) arguments (separate from compile args).
+ * Automatically outputs `--fst=<topModule>.fst` unless the user already
+ * specified a waveform dump flag (`--fst=`, `--vcd=`, `--vcdgz=`, `--wave=`).
  *
  * @param {{ stdFlag: string, workArg?: string[], topModule: string, extraSimArgs?: string[] }} opts
  * @returns {string[]}
  */
 function buildGhdlSimArgs({ stdFlag, workArg = [], topModule, extraSimArgs = [] }) {
+  const extra = splitArgs(extraSimArgs);
+  const hasWaveFlag = extra.some(a =>
+    a.startsWith('--fst=') ||
+    a.startsWith('--vcd=') ||
+    a.startsWith('--vcdgz=') ||
+    a.startsWith('--wave=')
+  );
+  const defaultWave = (!hasWaveFlag && topModule) ? [`--fst=${topModule}.fst`] : [];
   return [
     '-r',
     stdFlag,
     ...workArg,
     '-fsynopsys',
     topModule,
-    ...splitArgs(extraSimArgs)
+    ...defaultWave,
+    ...extra
   ];
 }
 

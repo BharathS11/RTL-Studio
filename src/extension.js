@@ -1131,36 +1131,28 @@ function activate(context) {
           const ghdlSimExtra = getSimArgs('ghdl', toolArgs);
           const ghdlEnv = toolPaths.buildToolEnv({ binDir: toolPaths.binDirOf(toolchain.yosys) });
 
-          if (ghdlSimExtra.length > 0) {
-            // Separate compilation (-a / -e with compile args) and simulation (-r with sim args)
-            const analyzeArgs = ['-a', stdFlag, ...workArg, '-fsynopsys', ...ghdlCompileExtra, ...allFiles];
-            logger.cmd(ghdlBin, analyzeArgs, runCwd);
-            const aRes = await runExec(ghdlBin, analyzeArgs, runCwd, ghdlEnv);
-            if (aRes.text) logs.push(aRes.text);
-            if (aRes.err) {
+          // Compile (-a / -e with compile args) and simulate (-r with default --fst=<tb>.fst + sim args)
+          const analyzeArgs = ['-a', stdFlag, ...workArg, '-fsynopsys', ...ghdlCompileExtra, ...allFiles];
+          logger.cmd(ghdlBin, analyzeArgs, runCwd);
+          const aRes = await runExec(ghdlBin, analyzeArgs, runCwd, ghdlEnv);
+          if (aRes.text) logs.push(aRes.text);
+          if (aRes.err) {
+            failed = true;
+          } else {
+            const elabArgs = ['-e', stdFlag, ...workArg, '-fsynopsys', ...ghdlCompileExtra, tbName];
+            logger.cmd(ghdlBin, elabArgs, runCwd);
+            const eRes = await runExec(ghdlBin, elabArgs, runCwd, ghdlEnv);
+            if (eRes.text) logs.push(eRes.text);
+            if (eRes.err) {
               failed = true;
             } else {
-              const elabArgs = ['-e', stdFlag, ...workArg, '-fsynopsys', ...ghdlCompileExtra, tbName];
-              logger.cmd(ghdlBin, elabArgs, runCwd);
-              const eRes = await runExec(ghdlBin, elabArgs, runCwd, ghdlEnv);
-              if (eRes.text) logs.push(eRes.text);
-              if (eRes.err) {
-                failed = true;
-              } else {
-                setStatusBusy(`Simulating testbench ${tbName}…`);
-                const simArgs = buildGhdlSimArgs({ stdFlag, workArg, topModule: tbName, extraSimArgs: ghdlSimExtra });
-                logger.cmd(ghdlBin, simArgs, runCwd);
-                const rRes = await runExec(ghdlBin, simArgs, runCwd, ghdlEnv);
-                if (rRes.text) logs.push(rRes.text);
-                if (rRes.err) failed = true;
-              }
+              setStatusBusy(`Simulating testbench ${tbName}…`);
+              const simArgs = buildGhdlSimArgs({ stdFlag, workArg, topModule: tbName, extraSimArgs: ghdlSimExtra });
+              logger.cmd(ghdlBin, simArgs, runCwd);
+              const rRes = await runExec(ghdlBin, simArgs, runCwd, ghdlEnv);
+              if (rRes.text) logs.push(rRes.text);
+              if (rRes.err) failed = true;
             }
-          } else {
-            const checkArgs = ['-s', stdFlag, ...workArg, '-fsynopsys', ...ghdlCompileExtra, ...allFiles];
-            logger.cmd(ghdlBin, checkArgs, runCwd);
-            const cRes = await runExec(ghdlBin, checkArgs, runCwd, ghdlEnv);
-            if (cRes.text) logs.push(cRes.text);
-            if (cRes.err) failed = true;
           }
         } else {
           const slangCompileExtra = getCompileArgs('slang', toolArgs);
