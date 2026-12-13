@@ -67,12 +67,14 @@ RTL Studio organizes your workspace from the **RTL Studio** sidebar (which can a
 - Open **Projects** in the RTL Studio sidebar.
 - On first open, RTL Studio auto-discovers existing `rtl/`, `tb/`, and `filelist.f` layouts into a default project.
 - Click **`+` (New RTL Project)** to add additional projects, click a project name to make it active, or click the trash icon to remove it.
+- You can have more than one project defined, but only one active at a time.
 
 ### Adding RTL Source Folders & Defining Libraries
 Under **Project Settings: Sources & Libraries**:
 - **Add RTL Source Folder (`+ folder` icon or `+ Source Folder` button):** Pick a directory containing `.sv`, `.v`, `.vhd`, or `.vhdl` files and assign it to a library name (for example, `rtl`, `tb`, `ip_core`, or `work`).
 - **Add HDL Library (`+ library` icon or `+ Library` button):** Create a named library manually, then click **`+`** on that library to add individual HDL files.
 - **Import / Export `filelist.f`:** Click the cloud-download icon in **Project Settings: Sources & Libraries** (or use **Tasks**) to import an existing `filelist.f` into libraries, or export your current library files back to `filelist.f`.
+- Libraries can have language version settings assigned like Verilog '93, VHDL 2008, etc. These settings are sent to the tools as arguments during compilation.
 
 ### Watchers
 Under **Watchers**, click **`+`** to track additional folders or filelists associated with your project.
