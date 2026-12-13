@@ -1,9 +1,13 @@
 # Changelog
 
+## 0.8.21 — Run Simulations in Active Project's `sim/` Subdirectory
+- **Fix (Simulation Working Directory in `<project_folder>/sim`, `src/projectManager.js`, `src/extension.js`):** Running a testbench/simulation from the RTLStudio sidebar now runs inside `<project_folder>/sim` (automatically created if missing), resolved from the active project's **RTL Source Folders** (or **Libraries**) in Project Settings rather than the VS Code workspace root. `findWaveformFiles()` also scans `<project_folder>/sim` so `.fst`/`.vcd`/`.ghw` waveforms produced there appear automatically in **Testbenches - Output**.
+- **Tests:** Added regression coverage in `test/projectSetup.test.js` for `<project_folder>/sim` resolution and waveform discovery.
+
 ## 0.8.20 — Fix Clearing Global Extra Tool Arguments & macOS VSIX Installer
 - **Fix (Clearing/Unsetting Global Extra Tool Arguments, `src/extension.js`, `src/sidebarViews.js`):** Clearing or resetting any `rtlStudio.*CompileArgs` or `rtlStudio.*SimArgs` setting in VS Code's Global Settings menu now immediately takes effect and clears the mirrored value in `.rtl-studio.json`. Previously, `captureSettingsIntoFile()` skipped unset keys and `getToolArgs()` fell back to the stale `.rtl-studio.json` value, causing old flags (such as a previously set `ghdlSimArgs`) to keep being applied after being cleared.
 - **Fix (`scripts/bump.sh --install`):** Automatically locates `/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code` on macOS when `code` is not on `PATH`, fails loudly if the VS Code CLI is missing, and prints the installed `2siliconai.rtl-studio` version after installation.
-- **Tests:** Added regression coverage in `test/toolArgs.test.js` verifying that setting then unsetting `rtlStudio.ghdlSimArgs` clears `.rtl-studio.json` and stops passing the old flag even if a stale value existed on disk.
+- **Tests:** Added regression coverage in `test/toolArgs.test.js` verifying that setting then unsetting `rtlStudio.ghdlSimArgs` clears `.rtl-studio.json` and stops passing the old flag.
 
 ## 0.8.19 — Remove Extra Tool Args from Sidebar & Auto-Migrate Legacy `rtlSchematic.*` Settings
 - **Removed Extra Tool Arguments from Sidebar (`src/sidebarViews.js`):** Removed the **Extra Tool Arguments (Compilation & Simulation)** inputs from the RTLStudio sidebar panel so they live exclusively in VS Code's **Global Settings** menu (`Settings → Extensions → RTLStudio`).

@@ -1,6 +1,7 @@
 'use strict';
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { isHdlFile, isVhdlFile } = require('./hdlIndex');
 const settingsStore = require('./settingsStore');
@@ -26,6 +27,25 @@ function resolveFromRoot(rootDir, maybeRel) {
   if (!maybeRel) return '';
   if (path.isAbsolute(maybeRel)) return path.resolve(maybeRel);
   return rootDir ? path.resolve(rootDir, maybeRel) : path.resolve(maybeRel);
+}
+
+function commonAncestorDir(dirs) {
+  const valid = dirs.filter(Boolean).map(d => path.resolve(d));
+  if (valid.length === 0) return '';
+  if (valid.length === 1) return valid[0];
+  let common = valid[0];
+  for (let i = 1; i < valid.length; i++) {
+    while (common && common !== path.dirname(common)) {
+      if (valid[i] === common || valid[i].startsWith(common + path.sep)) break;
+      common = path.dirname(common);
+    }
+  }
+  const home = os.homedir ? path.resolve(os.homedir()) : '';
+  const root = path.parse(common).root;
+  if (!common || common === root || (home && common === home)) {
+    return valid[0];
+  }
+  return common;
 }
 
 function shouldSkipDir(name) {
@@ -635,6 +655,35 @@ class RtlProjectManager {
     }));
   }
 
+  /**
+   * Resolve the active project's root folder from its Project Settings
+   * (RTL Source Folders first, then Library files, then fallbackFile / workspaceRoot).
+   */
+  getProjectRootDir(fallbackFile = '') {
+    const sourceDirs = this.getResolvedSourceFolders()
+      .map(sf => sf.absPath)
+      .filter(Boolean);
+    if (sourceDirs.length > 0) {
+      return commonAncestorDir(sourceDirs);
+    }
+    const libDirs = this.getResolvedLibraryFiles()
+      .map(lf => (lf.absPath ? path.dirname(lf.absPath) : ''))
+      .filter(Boolean);
+    if (libDirs.length > 0) {
+      return commonAncestorDir(libDirs);
+    }
+    if (fallbackFile) return path.dirname(path.resolve(fallbackFile));
+    return this.workspaceRoot || '';
+  }
+
+  /**
+   * Simulation working directory for the active project: `<project_folder>/sim`.
+   */
+  getSimulationDir(fallbackFile = '') {
+    const projRoot = this.getProjectRootDir(fallbackFile);
+    return projRoot ? path.join(projRoot, 'sim') : '';
+  }
+
   getTestbenchEntries(hdlIndex) {
     const entries = [];
     const seen = new Set();
@@ -679,13 +728,19 @@ class RtlProjectManager {
   }
 
   /**
-   * Discover waveform dump files (.fst prioritized, then .vcd / .ghw) in the workspace,
-   * sorted by most recently modified.
+   * Discover waveform dump files (.fst prioritized, then .vcd / .ghw) in the active
+   * project's simulation directory, project root, and workspace, sorted by recency.
    */
   findWaveformFiles(maxDepth = 4) {
-    if (!this.workspaceRoot || !fs.existsSync(this.workspaceRoot)) return [];
+    const roots = Array.from(new Set(
+      [this.getSimulationDir(), this.getProjectRootDir(), this.workspaceRoot]
+        .filter(d => d && fs.existsSync(d))
+        .map(d => path.resolve(d))
+    ));
+    if (roots.length === 0) return [];
     const WAVE_EXTS = new Set(['.fst', '.vcd', '.ghw']);
     const found = [];
+    const seenAbs = new Set();
     const walk = (dir, depth) => {
       if (depth > maxDepth) return;
       let entries;
@@ -696,7 +751,9 @@ class RtlProjectManager {
         } else if (e.isFile()) {
           const ext = path.extname(e.name).toLowerCase();
           if (WAVE_EXTS.has(ext)) {
-            const abs = path.join(dir, e.name);
+            const abs = path.resolve(dir, e.name);
+            if (seenAbs.has(abs)) continue;
+            seenAbs.add(abs);
             let mtimeMs = 0;
             let size = 0;
             try {
@@ -716,7 +773,7 @@ class RtlProjectManager {
         }
       }
     };
-    walk(this.workspaceRoot, 0);
+    for (const r of roots) walk(r, 0);
     return found.sort((a, b) => {
       const aFst = a.ext === '.fst' ? 0 : 1;
       const bFst = b.ext === '.fst' ? 0 : 1;

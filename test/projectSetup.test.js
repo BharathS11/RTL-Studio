@@ -236,3 +236,52 @@ test('parseVhdlFile resolves classic component instantiations (port map / generi
     fs.rmSync(ws, { recursive: true, force: true });
   }
 });
+
+// ---------------------------------------------------------------------------
+// 6. Simulation working directory resolves to <project_folder>/sim
+// ---------------------------------------------------------------------------
+test('getSimulationDir resolves to <project_folder>/sim from Project Settings and findWaveformFiles scans it', () => {
+  const ws = makeTmpDir('rtl-simdir-ws-');
+  const extProj = makeTmpDir('rtl-simdir-proj-');
+  const multiProj = makeTmpDir('rtl-simdir-multi-');
+  const rtlDir = path.join(multiProj, 'rtl');
+  const tbDir = path.join(multiProj, 'tb');
+  fs.mkdirSync(rtlDir, { recursive: true });
+  fs.mkdirSync(tbDir, { recursive: true });
+
+  try {
+    const pm = new RtlProjectManager(ws);
+
+    // 1. Single external source folder -> <extProj>/sim (NOT workspace root!)
+    pm.addProject('risc5x');
+    pm.addSourceFolders([extProj]);
+    assert.equal(pm.getProjectRootDir(), path.resolve(extProj));
+    assert.equal(pm.getSimulationDir(), path.join(path.resolve(extProj), 'sim'));
+
+    // Waveforms generated inside <extProj>/sim are discovered by findWaveformFiles()
+    const simDir = pm.getSimulationDir();
+    fs.mkdirSync(simDir, { recursive: true });
+    const waveFile = path.join(simDir, 'cpu_tb.ghw');
+    fs.writeFileSync(waveFile, 'wave');
+    const waves = pm.findWaveformFiles();
+    assert.ok(waves.some(w => w.absPath === path.resolve(waveFile)), 'waveform in <project>/sim should be discovered');
+
+    // 2. Multiple subfolders (rtl + tb) -> common project ancestor + /sim
+    pm.addProject('multi_sub');
+    pm.addSourceFolders([rtlDir, tbDir]);
+    assert.equal(pm.getProjectRootDir(), path.resolve(multiProj));
+    assert.equal(pm.getSimulationDir(), path.join(path.resolve(multiProj), 'sim'));
+
+    // 3. Library-only project (no sourceFolders) -> common folder of library files + /sim
+    const libOnlyFile = path.join(extProj, 'cpu_tb.vhd');
+    fs.writeFileSync(libOnlyFile, 'entity cpu_tb is end;\n');
+    pm.addProject('lib_only');
+    pm.addFilesToLibrary('work', [libOnlyFile]);
+    assert.equal(pm.getProjectRootDir(), path.resolve(extProj));
+    assert.equal(pm.getSimulationDir(), path.join(path.resolve(extProj), 'sim'));
+  } finally {
+    fs.rmSync(ws, { recursive: true, force: true });
+    fs.rmSync(extProj, { recursive: true, force: true });
+    fs.rmSync(multiProj, { recursive: true, force: true });
+  }
+});

@@ -1115,7 +1115,8 @@ function activate(context) {
         };
         allFiles.sort((a, b) => rankFile(a) - rankFile(b) || a.localeCompare(b));
         const standards = projectManager.getEffectiveLanguageStandardsForFile(node.file);
-        const runCwd = primaryRoot || path.dirname(node.file);
+        const runCwd = projectManager.getSimulationDir(node.file) || primaryRoot || path.dirname(node.file);
+        if (runCwd) fs.mkdirSync(runCwd, { recursive: true });
         const logs = [];
         let failed = false;
 
