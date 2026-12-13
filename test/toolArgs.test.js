@@ -187,3 +187,61 @@ test('CLI runners wire compile args and simulation args separately', () => {
   assert.ok(extSrc.includes("getSimArgs('verilator'"), 'extension runTestbench should pass verilatorSimArgs');
   assert.ok(extSrc.includes("getCompileArgs('slang'"), 'extension runTestbench should pass slangCompileArgs');
 });
+
+test('clearing or unsetting a Global extra tool argument immediately takes effect and clears .rtl-studio.json', () => {
+  const Module = require('module');
+  const tmp = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'rtl-clear-args-'));
+  const globalStore = {
+    ghdlCompileArgs: '-frelaxed',
+    ghdlSimArgs: '--frelaxed'
+  };
+
+  const mockVscode = {
+    ViewColumn: { One: 1, Beside: -2 },
+    ConfigurationTarget: { Global: 1, Workspace: 2 },
+    TreeItem: class { constructor(l, s) { this.label = l; this.collapsibleState = s; } },
+    TreeItemCollapsibleState: { None: 0, Collapsed: 1, Expanded: 2 },
+    EventEmitter: class { constructor() { this.event = () => {}; } fire() {} },
+    workspace: {
+      getConfiguration: () => ({
+        get: (k, d) => (globalStore[k] !== undefined ? globalStore[k] : d),
+        inspect: (k) => ({ key: k, defaultValue: '', globalValue: globalStore[k] })
+      })
+    }
+  };
+
+  const origLoad = Module._load;
+  const extPath = require.resolve('../src/extension');
+  delete require.cache[extPath];
+  Module._load = function (req) {
+    if (req === 'vscode') return mockVscode;
+    return origLoad.apply(this, arguments);
+  };
+
+  try {
+    const ext = require('../src/extension');
+    const pm = new RtlProjectManager(tmp);
+    pm.initialize();
+
+    // 1. User sets both compile and simulation args in Global Settings
+    ext.captureSettingsIntoFile(pm);
+    assert.deepEqual(toolArgs.getCompileArgs('ghdl', ext.getToolArgs(pm)), ['-frelaxed']);
+    assert.deepEqual(toolArgs.getSimArgs('ghdl', ext.getToolArgs(pm)), ['--frelaxed']);
+    assert.equal(pm.getSettings().toolArgs.ghdlSimArgs, '--frelaxed');
+
+    // 2. User unsets / resets ghdlSimArgs in Global Settings (globalValue becomes undefined)
+    delete globalStore.ghdlSimArgs;
+    ext.captureSettingsIntoFile(pm);
+    assert.deepEqual(toolArgs.getCompileArgs('ghdl', ext.getToolArgs(pm)), ['-frelaxed']);
+    assert.deepEqual(toolArgs.getSimArgs('ghdl', ext.getToolArgs(pm)), [], 'unset ghdlSimArgs must not resurrect stale value');
+    assert.equal(pm.getSettings().toolArgs.ghdlSimArgs, '', '.rtl-studio.json must be cleared when Global Setting is unset');
+
+    // 3. Even if .rtl-studio.json still had a stale value from an older version, getToolArgs ignores it
+    pm.updateSettings({ ghdlSimArgs: '--stale-flag' });
+    assert.deepEqual(toolArgs.getSimArgs('ghdl', ext.getToolArgs(pm)), [], 'stale .rtl-studio.json toolArgs must not override unset Global Setting');
+  } finally {
+    Module._load = origLoad;
+    delete require.cache[extPath];
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.20 — Fix Clearing Global Extra Tool Arguments & macOS VSIX Installer
+- **Fix (Clearing/Unsetting Global Extra Tool Arguments, `src/extension.js`, `src/sidebarViews.js`):** Clearing or resetting any `rtlStudio.*CompileArgs` or `rtlStudio.*SimArgs` setting in VS Code's Global Settings menu now immediately takes effect and clears the mirrored value in `.rtl-studio.json`. Previously, `captureSettingsIntoFile()` skipped unset keys and `getToolArgs()` fell back to the stale `.rtl-studio.json` value, causing old flags (such as a previously set `ghdlSimArgs`) to keep being applied after being cleared.
+- **Fix (`scripts/bump.sh --install`):** Automatically locates `/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code` on macOS when `code` is not on `PATH`, fails loudly if the VS Code CLI is missing, and prints the installed `2siliconai.rtl-studio` version after installation.
+- **Tests:** Added regression coverage in `test/toolArgs.test.js` verifying that setting then unsetting `rtlStudio.ghdlSimArgs` clears `.rtl-studio.json` and stops passing the old flag even if a stale value existed on disk.
+
 ## 0.8.19 — Remove Extra Tool Args from Sidebar & Auto-Migrate Legacy `rtlSchematic.*` Settings
 - **Removed Extra Tool Arguments from Sidebar (`src/sidebarViews.js`):** Removed the **Extra Tool Arguments (Compilation & Simulation)** inputs from the RTLStudio sidebar panel so they live exclusively in VS Code's **Global Settings** menu (`Settings → Extensions → RTLStudio`).
 - **Direct Global Settings Filter (`src/sidebarViews.js`):** Clicking **Open Global Settings Menu** now opens VS Code Settings filtered to `@ext:2siliconai.rtl-studio` so all 16 RTLStudio settings (tool paths, options, and compile/simulation arguments) appear cleanly without unrelated built-in settings.

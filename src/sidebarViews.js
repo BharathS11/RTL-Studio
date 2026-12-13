@@ -412,10 +412,9 @@ class ConfigurationWebviewProvider {
       ? this.pm.getLanguageStandards()
       : {};
     const proj = typeof this.pm.getActiveProject === 'function' ? this.pm.getActiveProject() : null;
-    const savedToolArgs = (settings && settings.toolArgs) || {};
     const toolArgsOut = {};
     for (const key of TOOL_ARG_KEYS) {
-      toolArgsOut[key] = cfg.get(key, '') || savedToolArgs[key] || '';
+      toolArgsOut[key] = cfg.get(key, '') || '';
     }
     return {
       yosysPath: resolveEffectiveYosysPath(settings.toolchain.yosysPath || cfg.get('yosysPath', '')),

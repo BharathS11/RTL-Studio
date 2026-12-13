@@ -69,24 +69,18 @@ function getYosysPath() {
 }
 
 /**
- * Read extra compilation and simulation arguments for each HDL tool,
- * combining the workspace settings file with VS Code configuration.
+ * Read extra compilation and simulation arguments for each HDL tool directly
+ * from VS Code Global Settings (`rtlStudio.*`). Never fall back to stale
+ * `.rtl-studio.json` values when a Global Setting has been cleared or reset.
  */
-function getToolArgs(projectManager) {
+function getToolArgs() {
   const cfg = vscode.workspace.getConfiguration(settingsStore.SETTINGS_SECTION);
-  const saved = (projectManager && typeof projectManager.getSettings === 'function')
-    ? ((projectManager.getSettings() || {}).toolArgs || {})
-    : {};
   const merged = {};
   for (const key of TOOL_ARG_KEYS) {
     const configured = readConfiguredValue(cfg, key);
-    if (typeof configured === 'string') {
-      merged[key] = configured;
-    } else if (typeof saved[key] === 'string' && saved[key].trim() !== '') {
-      merged[key] = saved[key];
-    } else {
-      merged[key] = cfg.get(key, '') || '';
-    }
+    merged[key] = typeof configured === 'string'
+      ? configured
+      : (cfg.get(key, '') || '');
   }
   return normalizeToolArgs(merged);
 }
@@ -94,7 +88,9 @@ function getToolArgs(projectManager) {
 /**
  * Mirror the current `rtlStudio.*` configuration into the workspace settings file
  * so the file is always the single source of truth for locations and parameters.
- * Only keys the user actually changed are written.
+ * Only keys the user actually changed are written for tool paths/booleans, while
+ * Global extra tool argument keys are always synced so clearing/resetting them
+ * in VS Code Global Settings immediately clears `.rtl-studio.json` as well.
  */
 function readConfiguredValue(cfg, key) {
   // Only capture keys the user actually set: `get()` would hand back the declared
@@ -114,9 +110,13 @@ function captureSettingsIntoFile(projectManager) {
   if (!projectManager || typeof projectManager.updateSettings !== 'function') return;
   const cfg = vscode.workspace.getConfiguration(settingsStore.SETTINGS_SECTION);
   const patch = {};
-  for (const key of [...settingsStore.TOOL_KEYS, ...settingsStore.PARAM_BOOL_KEYS, ...settingsStore.TOOL_ARG_KEYS]) {
+  for (const key of [...settingsStore.TOOL_KEYS, ...settingsStore.PARAM_BOOL_KEYS]) {
     const value = readConfiguredValue(cfg, key);
     if (value !== undefined) patch[key] = value;
+  }
+  for (const key of settingsStore.TOOL_ARG_KEYS) {
+    const value = readConfiguredValue(cfg, key);
+    patch[key] = typeof value === 'string' ? value : (cfg.get(key, '') || '');
   }
   if (Object.keys(patch).length > 0) projectManager.updateSettings(patch);
 }
@@ -1416,4 +1416,4 @@ function deactivate() {
   }
 }
 
-module.exports = { activate, deactivate, captureSettingsIntoFile, readConfiguredValue, migrateLegacySettings };
+module.exports = { activate, deactivate, captureSettingsIntoFile, readConfiguredValue, migrateLegacySettings, getToolArgs };
