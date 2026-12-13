@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.19 — Remove Extra Tool Args from Sidebar & Auto-Migrate Legacy `rtlSchematic.*` Settings
+- **Removed Extra Tool Arguments from Sidebar (`src/sidebarViews.js`):** Removed the **Extra Tool Arguments (Compilation & Simulation)** inputs from the RTLStudio sidebar panel so they live exclusively in VS Code's **Global Settings** menu (`Settings → Extensions → RTLStudio`).
+- **Direct Global Settings Filter (`src/sidebarViews.js`):** Clicking **Open Global Settings Menu** now opens VS Code Settings filtered to `@ext:2siliconai.rtl-studio` so all 16 RTLStudio settings (tool paths, options, and compile/simulation arguments) appear cleanly without unrelated built-in settings.
+- **Automatic Legacy Settings Migration (`src/extension.js`):** Added `migrateLegacySettings()` on startup to automatically move any leftover `rtlSchematic.*` keys in VS Code User/Workspace `settings.json` to `rtlStudio.*` and clear the obsolete `rtlSchematic.*` entries.
+
 ## 0.8.18 — Global Extra Tool Arguments & RTLStudio Branding
 - **Extra Tool Arguments in Global Settings (`package.json`, `src/sidebarViews.js`, `src/extension.js`):** Scoped all 8 per-tool compilation and simulation argument settings (`rtlStudio.ghdlCompileArgs`, `rtlStudio.ghdlSimArgs`, `rtlStudio.verilatorCompileArgs`, `rtlStudio.verilatorSimArgs`, `rtlStudio.slangCompileArgs`, `rtlStudio.slangSimArgs`, `rtlStudio.yosysCompileArgs`, `rtlStudio.yosysSimArgs`) to VS Code's **Global Settings** (`scope: "application"`, saved with `ConfigurationTarget.Global`). Changes made in VS Code's Global Settings menu now immediately clear the schematic cache, sync `.rtl-studio.json`, refresh the sidebar, and apply to compilation and simulation commands whenever set.
 - **RTLStudio Branding & Settings Namespace (`package.json`, `src/*`, `README.md`, `USER_GUIDE.md`, `project-specs.md`):** Renamed the extension display name, Activity Bar container, Global Settings section, command titles, webview title, and documentation to **RTLStudio**, removing all "RTL Schematic Viewer" references and migrating all Global/Workspace settings from `rtlSchematic.*` to **`rtlStudio.*`**.

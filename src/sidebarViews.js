@@ -15,7 +15,7 @@ const {
   detectFileLanguage,
   formatSingleStandard
 } = require('./languageStandards');
-const { TOOL_ARG_SPECS, TOOL_ARG_KEYS } = require('./toolArgs');
+const { TOOL_ARG_KEYS } = require('./toolArgs');
 
 // ---------------------------------------------------------------------------
 // 1. Projects View
@@ -486,7 +486,7 @@ class ConfigurationWebviewProvider {
       } else if (msg.type === 'checkUpdates') {
         await vscode.commands.executeCommand('rtlStudio.checkForUpdates');
       } else if (msg.type === 'openGlobalSettings') {
-        await vscode.commands.executeCommand('workbench.action.openSettings', 'rtlStudio');
+        await vscode.commands.executeCommand('workbench.action.openSettings', '@ext:2siliconai.rtl-studio');
       } else if (msg.type === 'exportSettings') {
         await vscode.commands.executeCommand('rtlStudio.exportSettings');
       } else if (msg.type === 'loadSettings') {
@@ -540,9 +540,6 @@ class ConfigurationWebviewProvider {
   .std-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
   .std-row label { flex: 0 0 92px; font-size: 11px; }
   .std-row select { flex: 1; margin: 0; }
-  .tool-arg-card { border: 1px solid var(--vscode-widget-border, rgba(128,128,128,0.25)); border-radius: 3px; padding: 6px 7px 2px; margin-bottom: 6px; }
-  .tool-arg-header { font-size: 11px; font-weight: 600; margin-bottom: 4px; color: var(--vscode-foreground); }
-  .tool-arg-card label { display: block; font-size: 10px; color: var(--vscode-descriptionForeground); margin-top: 2px; }
   #verifyBox { margin: 6px 0 8px; padding: 6px 8px; background: var(--vscode-editorWidget-background); border-radius: 3px; display: none; font-size: 11px; }
   .chk { display: flex; justify-content: space-between; padding: 2px 0; gap: 6px; }
   .ok { color: #3fb950; font-weight: 600; }
@@ -585,15 +582,6 @@ class ConfigurationWebviewProvider {
   <div class="setting-row"><label for="showCodeLenses">Show Code Lenses</label><input type="checkbox" id="showCodeLenses" /></div>
   <div class="setting-row"><label for="hideClkRstByDefault">Hide clk/rst by Default</label><input type="checkbox" id="hideClkRstByDefault" /></div>
 
-  <div class="section-title">Extra Tool Arguments (Compilation &amp; Simulation)</div>
-  ${TOOL_ARG_SPECS.map(s => `<div class="tool-arg-card">
-    <div class="tool-arg-header">${s.label}</div>
-    <label for="${s.compileKey}">Compilation Arguments</label>
-    <input type="text" id="${s.compileKey}" placeholder="${s.compilePlaceholder}" />
-    <label for="${s.simKey}">Simulation Arguments</label>
-    <input type="text" id="${s.simKey}" placeholder="${s.simPlaceholder}" />
-  </div>`).join('\n  ')}
-
   <div class="section-title">Tools &amp; Configuration</div>
   <button class="primary" id="btnSetupToolchain">Install / Locate Toolchain</button>
   <button class="primary" id="btnVerify">Verify Setup</button>
@@ -622,8 +610,7 @@ class ConfigurationWebviewProvider {
   $('btnLoad').onclick = () => vscode.postMessage({ type: 'loadSettings' });
   $('btnDocs').onclick = () => vscode.postMessage({ type: 'openDocs' });
 
-  const toolArgKeys = ${JSON.stringify(TOOL_ARG_KEYS)};
-  for (const key of ['yosysPath', 'slangPath', 'ghdlPath', 'dotPath', ...toolArgKeys]) {
+  for (const key of ['yosysPath', 'slangPath', 'ghdlPath', 'dotPath']) {
     $(key).onchange = e => vscode.postMessage({ type: 'updateSetting', key, value: e.target.value.trim() });
   }
   for (const key of ['enableLinting', 'lintOnOpen', 'showCodeLenses', 'hideClkRstByDefault']) {
@@ -640,9 +627,6 @@ class ConfigurationWebviewProvider {
       $('slangPath').value = msg.settings.slangPath || '';
       $('ghdlPath').value = msg.settings.ghdlPath || '';
       $('dotPath').value = msg.settings.dotPath || '';
-      for (const key of toolArgKeys) {
-        if ($(key)) $(key).value = msg.settings[key] || '';
-      }
       $('enableLinting').checked = !!msg.settings.enableLinting;
       $('lintOnOpen').checked = !!msg.settings.lintOnOpen;
       $('showCodeLenses').checked = !!msg.settings.showCodeLenses;

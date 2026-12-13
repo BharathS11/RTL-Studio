@@ -121,6 +121,42 @@ function captureSettingsIntoFile(projectManager) {
   if (Object.keys(patch).length > 0) projectManager.updateSettings(patch);
 }
 
+/**
+ * Migrate any legacy `rtlSchematic.*` values in VS Code User/Workspace settings
+ * to `rtlStudio.*` and remove the obsolete `rtlSchematic.*` keys.
+ */
+async function migrateLegacySettings(logger) {
+  const legacyCfg = vscode.workspace.getConfiguration('rtlSchematic');
+  const newCfg = vscode.workspace.getConfiguration(settingsStore.SETTINGS_SECTION);
+  if (!legacyCfg || typeof legacyCfg.inspect !== 'function' || typeof legacyCfg.update !== 'function') return 0;
+  if (!newCfg || typeof newCfg.inspect !== 'function' || typeof newCfg.update !== 'function') return 0;
+  const allKeys = [...settingsStore.TOOL_KEYS, ...settingsStore.PARAM_BOOL_KEYS, ...settingsStore.TOOL_ARG_KEYS];
+  let migrated = 0;
+  for (const key of allKeys) {
+    const oldInfo = legacyCfg.inspect(key);
+    const newInfo = newCfg.inspect(key);
+    if (!oldInfo) continue;
+    if (oldInfo.globalValue !== undefined) {
+      if (!newInfo || newInfo.globalValue === undefined) {
+        await newCfg.update(key, oldInfo.globalValue, vscode.ConfigurationTarget.Global);
+      }
+      await legacyCfg.update(key, undefined, vscode.ConfigurationTarget.Global);
+      migrated++;
+    }
+    if (oldInfo.workspaceValue !== undefined) {
+      if (!newInfo || newInfo.workspaceValue === undefined) {
+        await newCfg.update(key, oldInfo.workspaceValue, vscode.ConfigurationTarget.Workspace);
+      }
+      await legacyCfg.update(key, undefined, vscode.ConfigurationTarget.Workspace);
+      migrated++;
+    }
+  }
+  if (migrated > 0 && logger) {
+    logger.info(`Migrated ${migrated} legacy rtlSchematic.* setting(s) to rtlStudio.*`);
+  }
+  return migrated;
+}
+
 function ensureDecoration() {
   if (!highlightDecoration) {
     highlightDecoration = vscode.window.createTextEditorDecorationType({
@@ -1346,7 +1382,13 @@ function activate(context) {
     watcher
   );
 
-  // 3. Kick off non-blocking background indexing, active-file linting, and toolchain check AFTER registration
+  // 3. Migrate legacy rtlSchematic.* settings to rtlStudio.*, then kick off non-blocking background work
+  migrateLegacySettings(logger).then((count) => {
+    if (count > 0) {
+      captureSettingsIntoFile(projectManager);
+      configProvider.refresh();
+    }
+  }).catch(() => {});
   runBackgroundIndex().then(() => {
     if (vscode.window.activeTextEditor) {
       diagManager.scheduleLint(vscode.window.activeTextEditor.document, 300, { isOpenEvent: true });
@@ -1374,4 +1416,4 @@ function deactivate() {
   }
 }
 
-module.exports = { activate, deactivate, captureSettingsIntoFile, readConfiguredValue };
+module.exports = { activate, deactivate, captureSettingsIntoFile, readConfiguredValue, migrateLegacySettings };

@@ -160,13 +160,11 @@ test('settingsStore and RtlProjectManager persist toolArgs cleanly', () => {
   }
 });
 
-test('sidebar ConfigurationWebviewProvider renders and wires all compile & simulation argument inputs', () => {
+test('extra tool arguments are removed from sidebar webview and managed in VS Code Global Settings', () => {
   const src = fs.readFileSync(path.join(EXT_ROOT, 'src', 'sidebarViews.js'), 'utf8');
-  assert.ok(src.includes('Extra Tool Arguments (Compilation &amp; Simulation)'), 'Should render Extra Tool Arguments section');
-  assert.ok(src.includes('TOOL_ARG_SPECS'), 'Should iterate TOOL_ARG_SPECS for per-tool cards');
-  assert.ok(src.includes('TOOL_ARG_KEYS'), 'Should sync and wire all TOOL_ARG_KEYS');
-  assert.ok(src.includes('Compilation Arguments'), 'Should label compilation argument inputs');
-  assert.ok(src.includes('Simulation Arguments'), 'Should label simulation argument inputs');
+  assert.ok(!src.includes('Extra Tool Arguments (Compilation &amp; Simulation)'), 'Extra Tool Arguments should not be rendered in the sidebar');
+  assert.ok(!src.includes('tool-arg-card'), 'Sidebar should not render per-tool argument cards');
+  assert.ok(src.includes("'@ext:2siliconai.rtl-studio'"), 'Open Global Settings button should filter directly to RTLStudio extension settings');
 });
 
 test('CLI runners wire compile args and simulation args separately', () => {
