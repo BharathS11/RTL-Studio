@@ -95,7 +95,7 @@ class HdlHierarchyProvider {
   }
 
   /**
-   * True if `filePath` belongs to the active project's RTL Source Folders.
+   * True if `filePath` belongs to the active project's RTL Source Folders or Libraries.
    * When no projectManager is attached (standalone index tests), all indexed files are allowed.
    */
   _isFileAllowed(filePath) {
@@ -105,14 +105,28 @@ class HdlHierarchyProvider {
     if (typeof this.projectManager.getActiveProject === 'function' && !this.projectManager.getActiveProject()) {
       return false;
     }
-    return this.projectManager.isFileInProjectSourceFolders(filePath);
+    if (this.projectManager.isFileInProjectSourceFolders(filePath)) return true;
+    if (
+      typeof this.projectManager.isFileInProjectLibraries === 'function' &&
+      this.projectManager.isFileInProjectLibraries(filePath)
+    ) {
+      return true;
+    }
+    return false;
   }
 
-  _hasConfiguredSourceFolders() {
+  _hasConfiguredProjectFiles() {
     if (!this.projectManager || typeof this.projectManager.getResolvedSourceFolders !== 'function') {
       return true;
     }
-    return this.projectManager.getResolvedSourceFolders().length > 0;
+    if (this.projectManager.getResolvedSourceFolders().length > 0) return true;
+    if (
+      typeof this.projectManager.getResolvedLibraryFiles === 'function' &&
+      this.projectManager.getResolvedLibraryFiles().length > 0
+    ) {
+      return true;
+    }
+    return false;
   }
 
   _getProjectDesignUnitsAndInsts() {
@@ -152,7 +166,7 @@ class HdlHierarchyProvider {
   }
 
   getChildren(element) {
-    if (!element && !this._hasConfiguredSourceFolders()) {
+    if (!element && !this._hasConfiguredProjectFiles()) {
       const prompt = new vscode.TreeItem(
         'No RTL Source Folders configured',
         vscode.TreeItemCollapsibleState.None
@@ -174,19 +188,27 @@ class HdlHierarchyProvider {
       unitByName.set(u.isVhdl ? u.name.toLowerCase() : u.name, u);
     }
 
-    const childrenOf = new Map(); // parentName -> [inst]
+    const childrenOf = new Map(); // exact or lowercase parentName -> [inst]
     const instantiatedTypes = new Set();
 
     for (const inst of insts) {
       const parentKey = inst.parent;
       if (!childrenOf.has(parentKey)) childrenOf.set(parentKey, []);
       childrenOf.get(parentKey).push(inst);
+      const lowerParent = parentKey.toLowerCase();
+      if (lowerParent !== parentKey) {
+        if (!childrenOf.has(lowerParent)) childrenOf.set(lowerParent, []);
+        childrenOf.get(lowerParent).push(inst);
+      }
       instantiatedTypes.add(inst.childType);
       instantiatedTypes.add(inst.childType.toLowerCase());
     }
 
+    const getKidsFor = (unitName) =>
+      childrenOf.get(unitName) || childrenOf.get((unitName || '').toLowerCase()) || [];
+
     const hasSubmodules = (unitName) => {
-      const kids = (childrenOf.get(unitName) || []).filter(k =>
+      const kids = getKidsFor(unitName).filter(k =>
         unitByName.has(k.childType) || unitByName.has(k.childType.toLowerCase())
       );
       return kids.length > 0;
@@ -239,11 +261,11 @@ class HdlHierarchyProvider {
       ));
     }
 
-    const rawKids = childrenOf.get(element.moduleType) || [];
+    const rawKids = getKidsFor(element.moduleType);
     const seen = new Set();
     const nodes = [];
     for (const k of rawKids) {
-      const key = `${k.instName}:${k.childType}`;
+      const key = `${k.instName}:${k.childType.toLowerCase()}`;
       if (seen.has(key)) continue;
       seen.add(key);
       const def = unitByName.get(k.childType) || unitByName.get(k.childType.toLowerCase());

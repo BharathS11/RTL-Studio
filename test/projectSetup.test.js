@@ -171,3 +171,68 @@ test('package.json wires checkmark on Projects and gear icons on Libraries and F
   const fileGear = itemMenus.find(m => m.command === 'rtlStudio.configureFileLanguage');
   assert.ok(fileGear && fileGear.when.includes('rtlStudio.filesView') && fileGear.when.includes('svFile') && fileGear.when.includes('vhdlFile'));
 });
+
+// ---------------------------------------------------------------------------
+// 5. Classic VHDL component instantiations & case-insensitive hierarchy
+// ---------------------------------------------------------------------------
+test('parseVhdlFile resolves classic component instantiations (port map / generic map) and short end; syntax', () => {
+  const ws = makeTmpDir('rtl-vhdl-comp-');
+  const tbPath = path.join(ws, 'cpu_tb.vhd');
+  const cpuPath = path.join(ws, 'cpu.vhd');
+  const aluPath = path.join(ws, 'alu.vhd');
+  const addPath = path.join(ws, 'add_sub.vhd');
+
+  fs.writeFileSync(tbPath, [
+    'entity cpu_tb is',
+    'end;',
+    'architecture Sim of cpu_tb is',
+    '  component CPU is port (CLK : in bit); end component;',
+    'begin',
+    '  u0 : CPU',
+    '    port map (CLK => clk);',
+    'end Sim;'
+  ].join('\n'));
+
+  fs.writeFileSync(cpuPath, [
+    'entity CPU is',
+    '  port (CLK : in bit);',
+    'end;',
+    'architecture RTL of cpu is',
+    'begin',
+    '  u_alu : ALU',
+    '    port map (A => a);',
+    'end rtl;'
+  ].join('\n'));
+
+  fs.writeFileSync(aluPath, [
+    'entity ALU is',
+    '  port (A : in bit);',
+    'end;',
+    'architecture RTL of ALU is',
+    'begin',
+    '  u_add_sub : ADD_SUB',
+    '    generic map (WIDTH => 8)',
+    '    port map (A => A);',
+    'end rtl;'
+  ].join('\n'));
+
+  fs.writeFileSync(addPath, 'entity ADD_SUB is port (A : in bit); end;\n');
+
+  try {
+    const idx = new HdlProjectIndex();
+    idx.scanDirectory(ws);
+    const insts = idx.getAllInstantiations();
+    assert.ok(insts.some(i => i.parent === 'cpu_tb' && i.instName === 'u0' && i.childType === 'CPU'), 'cpu_tb -> u0 : CPU');
+    assert.ok(insts.some(i => i.parent.toLowerCase() === 'cpu' && i.instName === 'u_alu' && i.childType === 'ALU'), 'CPU -> u_alu : ALU');
+    assert.ok(insts.some(i => i.parent === 'ALU' && i.instName === 'u_add_sub' && i.childType === 'ADD_SUB'), 'ALU -> u_add_sub : ADD_SUB');
+
+    // Verify library-only project scoping includes explicitly added library files
+    const pm = new RtlProjectManager(ws);
+    pm.addProject('risc5');
+    pm.addFilesToLibrary('rtl', [tbPath, cpuPath, aluPath, addPath]);
+    assert.equal(pm.isFileInProjectLibraries(cpuPath), true);
+    assert.equal(pm.isFileInProjectLibraries(path.join(ws, 'other.vhd')), false);
+  } finally {
+    fs.rmSync(ws, { recursive: true, force: true });
+  }
+});

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.16 — VHDL Component Instantiation Hierarchy Resolution
+- **Fix (VHDL Component Instantiations):** `parseVhdlFile()` in `src/hdlIndex.js` previously only parsed VHDL-93+ direct entity instantiations (`label : entity work.foo`), missing classic VHDL component instantiations (`u0 : CPU port map (...)` and `u_alu : ALU generic map (...) port map (...)`) as well as VHDL-87/93 short-form `end;` / `end <arch>;` endings. Both are now parsed inside architecture bodies.
+- **Fix (Case-Insensitive VHDL Hierarchy & Library File Scope):** `HdlHierarchyProvider` (`src/hdlHierarchyView.js`) now resolves VHDL parent/child entity names case-insensitively and includes files explicitly added to the active project's **Libraries** alongside its **RTL Source Folders** (still excluding files outside the active project).
+- **Tests:** Added regression coverage in `test/projectSetup.test.js` verifying classic VHDL component hierarchy resolution (`cpu_tb` → `u0 : CPU` → `u_alu : ALU` → `u_add_sub : ADD_SUB`, etc.) and library-only project scoping.
+
 ## 0.8.15 — Multi-Project Focus, Per-Library/File Language Settings & Project-Scoped Hierarchy
 - **Explicit Project Activation (Checkmark Icon):** Projects in the **Projects** view now show a green checkmark (`pass-filled`) on the active project and an inline **check mark (`✓`)** button (`rtlStudio.selectProject`) on inactive projects to bring a project into focus. Each project's RTL Source Folders, Libraries, per-library/per-file language standards, and top-level selection persist independently in `.rtl-studio.json` and swap cleanly into focus when switching projects.
 - **Multi-Folder RTL Source Selection:** **Add RTL Source Folder(s)** (`rtlStudio.addSourceFolder`) now supports selecting multiple folders at once (`canSelectMany: true`), with subfolders included recursively by default.

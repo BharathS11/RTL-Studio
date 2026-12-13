@@ -347,6 +347,8 @@ function parseVhdlFile(filePath, rawText) {
   const instantiations = [];
   let currentContainer = '';
   let currentUnitSym = null;
+  let inArchBody = false;
+  let inProcess = false;
 
   const pushSym = (name, kind, line, col, detail, container, extra = {}) => {
     if (!name || VHDL_KEYWORDS.has(name.toLowerCase())) return;
@@ -363,6 +365,20 @@ function parseVhdlFile(filePath, rawText) {
       isVhdl: true,
       ...extra
     });
+  };
+
+  // Helper: check if `rest` or the next few non-empty lines begin with `generic map` or `port map`.
+  const followedByMap = (lineIdx, rest) => {
+    const r = (rest || '').trim();
+    if (r) return /^(?:generic|port)\s+map\b/i.test(r);
+    let checked = 0;
+    for (let j = lineIdx + 1; j < lines.length && checked < 4; j++) {
+      const t = lines[j].trim();
+      if (!t) continue;
+      checked++;
+      return /^(?:generic|port)\s+map\b/i.test(t);
+    }
+    return false;
   };
 
   for (let i = 0; i < lines.length; i++) {
@@ -393,6 +409,8 @@ function parseVhdlFile(filePath, rawText) {
       if (kind !== 'component') {
         currentContainer = name;
         currentUnitSym = sym;
+        inArchBody = false;
+        inProcess = false;
       }
       continue;
     }
@@ -419,14 +437,46 @@ function parseVhdlFile(filePath, rawText) {
       symbols.push(sym);
       currentContainer = entName;
       currentUnitSym = sym;
+      inArchBody = false;
+      inProcess = false;
       continue;
     }
 
-    // End entity / architecture / package
+    // End process
+    if (/^\s*end\s+process\b/i.test(line)) {
+      inProcess = false;
+      continue;
+    }
+
+    // End entity / architecture / package (including VHDL-87/93 short forms: `end;` or `end rtl;`)
     if (/^\s*end\s+(?:entity|architecture|package(?:\s+body)?)\b/i.test(line)) {
       if (currentUnitSym) currentUnitSym.endLine = i;
       currentUnitSym = null;
       currentContainer = '';
+      inArchBody = false;
+      inProcess = false;
+      continue;
+    }
+    if (currentUnitSym && !inProcess && /^\s*end\s*(?:([A-Za-z][A-Za-z0-9_]*)\s*)?;/i.test(line)) {
+      const endNameMatch = line.match(/^\s*end\s+([A-Za-z][A-Za-z0-9_]*)\s*;/i);
+      const endToken = endNameMatch ? endNameMatch[1].toLowerCase() : '';
+      const isUnitEnd = !endToken
+        || endToken === (currentUnitSym.archName || '').toLowerCase()
+        || endToken === (currentUnitSym.name || '').toLowerCase()
+        || endToken === currentContainer.toLowerCase();
+      if (isUnitEnd && !VHDL_KEYWORDS.has(endToken)) {
+        currentUnitSym.endLine = i;
+        currentUnitSym = null;
+        currentContainer = '';
+        inArchBody = false;
+        inProcess = false;
+        continue;
+      }
+    }
+
+    // Enter architecture body on `begin`
+    if (currentUnitSym && currentUnitSym.kind === 'architecture' && !inArchBody && /^\s*begin\b/i.test(line)) {
+      inArchBody = true;
       continue;
     }
 
@@ -478,6 +528,18 @@ function parseVhdlFile(filePath, rawText) {
       continue;
     }
 
+    // Process label: `p_fsm : process(...)` or unnamed `process(...)`
+    m = line.match(/^\s*([A-Za-z][A-Za-z0-9_]*)\s*:\s*(?:postponed\s+)?process\b/i);
+    if (m) {
+      inProcess = true;
+      pushSym(m[1], 'process', i, line.indexOf(m[1]), rawLines[i].trim().slice(0, 120), currentContainer);
+      continue;
+    }
+    if (inArchBody && /^\s*(?:postponed\s+)?process\b/i.test(line)) {
+      inProcess = true;
+      continue;
+    }
+
     // Direct entity instantiation: `u_tx : entity work.uart_tx`
     m = line.match(/^\s*([A-Za-z][A-Za-z0-9_]*)\s*:\s*entity\s+(?:[A-Za-z][A-Za-z0-9_]*\.)?([A-Za-z][A-Za-z0-9_]*)/i);
     if (m && currentContainer) {
@@ -493,10 +555,31 @@ function parseVhdlFile(filePath, rawText) {
       continue;
     }
 
-    // Process label: `p_fsm : process(...)`
-    m = line.match(/^\s*([A-Za-z][A-Za-z0-9_]*)\s*:\s*(?:postponed\s+)?process\b/i);
-    if (m) {
-      pushSym(m[1], 'process', i, line.indexOf(m[1]), rawLines[i].trim().slice(0, 120), currentContainer);
+    // Classic VHDL component instantiation inside architecture body:
+    //   `u0 : CPU port map (...)` or `u_alu : component ALU generic map (...) port map (...)`
+    if (currentContainer && inArchBody && !inProcess) {
+      m = line.match(/^\s*([A-Za-z][A-Za-z0-9_]*)\s*:\s*(?:component\s+)?(?:[A-Za-z][A-Za-z0-9_]*\.)?([A-Za-z][A-Za-z0-9_]*)\b(.*)$/i);
+      if (m) {
+        const instLabel = m[1];
+        const compType = m[2];
+        const rest = m[3] || '';
+        if (
+          !VHDL_KEYWORDS.has(instLabel.toLowerCase()) &&
+          !VHDL_KEYWORDS.has(compType.toLowerCase()) &&
+          followedByMap(i, rest)
+        ) {
+          instantiations.push({
+            parent: currentContainer,
+            parentFile: filePath,
+            childType: compType,
+            instName: instLabel,
+            line: i,
+            col: line.indexOf(instLabel)
+          });
+          pushSym(instLabel, 'instance', i, line.indexOf(instLabel), `component ${compType}`, currentContainer, { targetType: compType });
+          continue;
+        }
+      }
     }
   }
 

@@ -494,6 +494,12 @@ class RtlProjectManager {
     return false;
   }
 
+  /** True if `filePath` is explicitly assigned to any library on the active project. */
+  isFileInProjectLibraries(filePath) {
+    if (!filePath) return false;
+    return Boolean(this.getLibraryForFile(filePath));
+  }
+
   /** Recursively collect all HDL files under the active project's RTL Source Folders. */
   getProjectSourceFiles() {
     const seen = new Set();
