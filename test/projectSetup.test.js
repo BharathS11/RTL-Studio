@@ -238,9 +238,9 @@ test('parseVhdlFile resolves classic component instantiations (port map / generi
 });
 
 // ---------------------------------------------------------------------------
-// 6. Simulation working directory resolves to <project_folder>/sim
+// 6. Simulation working directory resolves to <project_folder>/sim/work
 // ---------------------------------------------------------------------------
-test('getSimulationDir resolves to <project_folder>/sim from Project Settings and findWaveformFiles scans it', () => {
+test('getSimulationDir resolves to <project_folder>/sim/work from Project Settings and findWaveformFiles scans it', () => {
   const ws = makeTmpDir('rtl-simdir-ws-');
   const extProj = makeTmpDir('rtl-simdir-proj-');
   const multiProj = makeTmpDir('rtl-simdir-multi-');
@@ -252,33 +252,33 @@ test('getSimulationDir resolves to <project_folder>/sim from Project Settings an
   try {
     const pm = new RtlProjectManager(ws);
 
-    // 1. Single external source folder -> <extProj>/sim (NOT workspace root!)
+    // 1. Single external source folder -> <extProj>/sim/work (NOT workspace root!)
     pm.addProject('risc5x');
     pm.addSourceFolders([extProj]);
     assert.equal(pm.getProjectRootDir(), path.resolve(extProj));
-    assert.equal(pm.getSimulationDir(), path.join(path.resolve(extProj), 'sim'));
+    assert.equal(pm.getSimulationDir(), path.join(path.resolve(extProj), 'sim', 'work'));
 
-    // Waveforms generated inside <extProj>/sim are discovered by findWaveformFiles()
+    // Waveforms generated inside <extProj>/sim/work are discovered by findWaveformFiles()
     const simDir = pm.getSimulationDir();
     fs.mkdirSync(simDir, { recursive: true });
-    const waveFile = path.join(simDir, 'cpu_tb.ghw');
+    const waveFile = path.join(simDir, 'cpu_tb.fst');
     fs.writeFileSync(waveFile, 'wave');
     const waves = pm.findWaveformFiles();
-    assert.ok(waves.some(w => w.absPath === path.resolve(waveFile)), 'waveform in <project>/sim should be discovered');
+    assert.ok(waves.some(w => w.absPath === path.resolve(waveFile)), 'waveform in <project>/sim/work should be discovered');
 
-    // 2. Multiple subfolders (rtl + tb) -> common project ancestor + /sim
+    // 2. Multiple subfolders (rtl + tb) -> common project ancestor + /sim/work
     pm.addProject('multi_sub');
     pm.addSourceFolders([rtlDir, tbDir]);
     assert.equal(pm.getProjectRootDir(), path.resolve(multiProj));
-    assert.equal(pm.getSimulationDir(), path.join(path.resolve(multiProj), 'sim'));
+    assert.equal(pm.getSimulationDir(), path.join(path.resolve(multiProj), 'sim', 'work'));
 
-    // 3. Library-only project (no sourceFolders) -> common folder of library files + /sim
+    // 3. Library-only project (no sourceFolders) -> common folder of library files + /sim/work
     const libOnlyFile = path.join(extProj, 'cpu_tb.vhd');
     fs.writeFileSync(libOnlyFile, 'entity cpu_tb is end;\n');
     pm.addProject('lib_only');
     pm.addFilesToLibrary('work', [libOnlyFile]);
     assert.equal(pm.getProjectRootDir(), path.resolve(extProj));
-    assert.equal(pm.getSimulationDir(), path.join(path.resolve(extProj), 'sim'));
+    assert.equal(pm.getSimulationDir(), path.join(path.resolve(extProj), 'sim', 'work'));
   } finally {
     fs.rmSync(ws, { recursive: true, force: true });
     fs.rmSync(extProj, { recursive: true, force: true });

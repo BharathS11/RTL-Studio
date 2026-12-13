@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.22 — Simulation Working Directory `sim/work`
+- **Simulation Directory (`src/projectManager.js`):** Changed the active project simulation directory from `<project_folder>/sim` to `<project_folder>/sim/work` (automatically created before running testbenches and scanned by `findWaveformFiles()` for `.fst`/`.vcd`/`.ghw` waveforms).
+- **Tests:** Updated `test/projectSetup.test.js` to verify `<project_folder>/sim/work` resolution and waveform discovery.
+
 ## 0.8.21 — Project `sim/` Directory & Default GHDL `.fst` Waveform Output
 - **Default GHDL `.fst` Waveform Output (`src/toolArgs.js`, `src/extension.js`):** Running a VHDL testbench from the RTLStudio sidebar now always executes the full GHDL analyze (`-a`), elaborate (`-e`), and simulate (`-r`) flow and passes `--fst=<tbName>.fst` by default (unless `rtlStudio.ghdlSimArgs` already specifies `--fst=`, `--vcd=`, `--vcdgz=`, or `--wave=`).
 - **Fix (Simulation Working Directory in `<project_folder>/sim`, `src/projectManager.js`, `src/extension.js`):** Running a testbench/simulation from the RTLStudio sidebar now runs inside `<project_folder>/sim` (automatically created if missing), resolved from the active project's **RTL Source Folders** (or **Libraries**) in Project Settings rather than the VS Code workspace root. `findWaveformFiles()` also scans `<project_folder>/sim` so `.fst`/`.vcd`/`.ghw` waveforms produced there appear automatically in **Testbenches - Output**.

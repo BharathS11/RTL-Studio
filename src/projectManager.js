@@ -677,11 +677,11 @@ class RtlProjectManager {
   }
 
   /**
-   * Simulation working directory for the active project: `<project_folder>/sim`.
+   * Simulation working directory for the active project: `<project_folder>/sim/work`.
    */
   getSimulationDir(fallbackFile = '') {
     const projRoot = this.getProjectRootDir(fallbackFile);
-    return projRoot ? path.join(projRoot, 'sim') : '';
+    return projRoot ? path.join(projRoot, 'sim', 'work') : '';
   }
 
   getTestbenchEntries(hdlIndex) {
