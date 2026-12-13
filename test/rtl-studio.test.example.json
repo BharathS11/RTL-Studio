@@ -20,6 +20,16 @@
       "showCodeLenses": true,
       "hideClkRstByDefault": false
     },
+    "toolArgs": {
+      "ghdlCompileArgs": "",
+      "ghdlSimArgs": "",
+      "verilatorCompileArgs": "",
+      "verilatorSimArgs": "",
+      "slangCompileArgs": "",
+      "slangSimArgs": "",
+      "yosysCompileArgs": "",
+      "yosysSimArgs": ""
+    },
     "test": {
       "projectRoot": "/absolute/path/to/your/rtl-project",
       "testbenchFile": "/absolute/path/to/your/rtl-project/tb/tb_top.sv",

@@ -8,6 +8,7 @@ const { collectProjectFiles } = require('./yosysRunner');
 const { isVhdlFile, isHdlFile } = require('./hdlIndex');
 const toolPaths = require('./toolPaths');
 const { ghdlStdFlag, slangStdArgs } = require('./languageStandards');
+const { getCompileArgs } = require('./toolArgs');
 
 /**
  * Real-time HDL diagnostics provider powered by OSS CAD Suite:
@@ -18,6 +19,7 @@ class HdlDiagnosticsManager {
   constructor(getYosysPath, statusCallbacks = {}) {
     this.getYosysPath = getYosysPath;
     this.getLanguageStandards = statusCallbacks.getLanguageStandards || (() => ({}));
+    this.getToolArgs = statusCallbacks.getToolArgs || (() => ({}));
     this.onStart = statusCallbacks.onStart || (() => {});
     this.onEnd = statusCallbacks.onEnd || (() => {});
     this.logger = statusCallbacks.logger || null;
@@ -80,12 +82,14 @@ class HdlDiagnosticsManager {
 
     const { files, projectRoot } = collectProjectFiles(filePath);
     const standards = this.getLanguageStandards(filePath);
+    const extraCompileArgs = getCompileArgs('slang', this.getToolArgs());
     // slang has no `--no-color` flag (color is opt-in via `--color-diagnostics`);
     // passing an unknown option makes it exit before parsing, so diagnostics vanish.
     const args = [
       ...slangStdArgs(files, standards),
       '--timescale', '1ns/1ps',
       '--error-limit', '50',
+      ...extraCompileArgs,
       ...files
     ];
 
@@ -159,7 +163,8 @@ class HdlDiagnosticsManager {
     }
 
     const standards = this.getLanguageStandards(filePath);
-    const args = ['-s', ghdlStdFlag(standards), '-fsynopsys', ...files];
+    const extraCompileArgs = getCompileArgs('ghdl', this.getToolArgs());
+    const args = ['-s', ghdlStdFlag(standards), '-fsynopsys', ...extraCompileArgs, ...files];
 
     this.onStart(`Compiling ${path.basename(filePath)} with ghdl…`);
     if (this.logger) this.logger.cmd(ghdlPath, args, projectRoot);

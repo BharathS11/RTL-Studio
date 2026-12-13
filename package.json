@@ -497,6 +497,46 @@
           "type": "boolean",
           "default": false,
           "description": "Hide clock and reset nets by default when opening an RTL schematic."
+        },
+        "rtlSchematic.ghdlCompileArgs": {
+          "type": "string",
+          "default": "",
+          "description": "Extra CLI arguments appended to GHDL compilation/analysis/elaboration commands (e.g. -frelaxed -Wno-hide -gWIDTH=16)."
+        },
+        "rtlSchematic.ghdlSimArgs": {
+          "type": "string",
+          "default": "",
+          "description": "Extra CLI arguments appended to GHDL simulation commands (`ghdl -r`, e.g. --stop-time=10us --wave=sim.ghw)."
+        },
+        "rtlSchematic.verilatorCompileArgs": {
+          "type": "string",
+          "default": "",
+          "description": "Extra CLI arguments appended to Verilator compilation commands (e.g. --trace-fst -Wno-WIDTHEXPAND -DDEBUG=1)."
+        },
+        "rtlSchematic.verilatorSimArgs": {
+          "type": "string",
+          "default": "",
+          "description": "Extra CLI arguments passed to the compiled Verilator simulation binary (e.g. +verilator+seed+1 +trace)."
+        },
+        "rtlSchematic.slangCompileArgs": {
+          "type": "string",
+          "default": "",
+          "description": "Extra CLI arguments appended to Slang compilation/linting/elaboration commands (e.g. -DDEBUG=1 -Irtl/inc)."
+        },
+        "rtlSchematic.slangSimArgs": {
+          "type": "string",
+          "default": "",
+          "description": "Extra CLI arguments appended to Slang simulation/runtime commands."
+        },
+        "rtlSchematic.yosysCompileArgs": {
+          "type": "string",
+          "default": "",
+          "description": "Extra CLI arguments appended to Yosys compilation/elaboration commands (e.g. -q -v 2)."
+        },
+        "rtlSchematic.yosysSimArgs": {
+          "type": "string",
+          "default": "",
+          "description": "Extra CLI arguments appended to Yosys simulation commands (e.g. -n 100 -clock clk)."
         }
       }
     },

@@ -14,6 +14,10 @@
  *     "toolchain":  { "yosysPath": "", "slangPath": "", "ghdlPath": "", "dotPath": "" },
  *     "parameters": { "enableLinting": true, "lintOnOpen": true,
  *                     "showCodeLenses": true, "hideClkRstByDefault": false },
+ *     "toolArgs":   { "ghdlCompileArgs": "", "ghdlSimArgs": "",
+ *                     "verilatorCompileArgs": "", "verilatorSimArgs": "",
+ *                     "slangCompileArgs": "", "slangSimArgs": "",
+ *                     "yosysCompileArgs": "", "yosysSimArgs": "" },
  *     "test":       { "projectRoot": "", "testbenchFile": "", "topFile": "",
  *                     "packageFile": "", "muxFile": "",
  *                     "designFiles": ["", ""] }
@@ -22,6 +26,7 @@
  */
 
 const fs = require('fs');
+const { TOOL_ARG_KEYS, normalizeToolArgs } = require('./toolArgs');
 
 const SETTINGS_SECTION = 'rtlSchematic';
 
@@ -50,6 +55,7 @@ function defaultSettingsMap() {
   const map = {};
   for (const key of TOOL_KEYS) map[`${SETTINGS_SECTION}.${key}`] = '';
   for (const key of PARAM_BOOL_KEYS) map[`${SETTINGS_SECTION}.${key}`] = DEFAULT_PARAMETERS[key];
+  for (const key of TOOL_ARG_KEYS) map[`${SETTINGS_SECTION}.${key}`] = '';
   return map;
 }
 
@@ -58,6 +64,7 @@ function emptySettings() {
   return {
     toolchain: Object.fromEntries(TOOL_KEYS.map(k => [k, ''])),
     parameters: { ...DEFAULT_PARAMETERS },
+    toolArgs: normalizeToolArgs({}),
     test: {
       ...Object.fromEntries(TEST_KEYS.map(k => [k, ''])),
       ...Object.fromEntries(TEST_LIST_KEYS.map(k => [k, []]))
@@ -97,6 +104,7 @@ function normalizeSettings(raw) {
     const value = paramsRaw[key];
     out.parameters[key] = typeof value === 'boolean' ? value : DEFAULT_PARAMETERS[key];
   }
+  out.toolArgs = normalizeToolArgs(src.toolArgs);
   const testRaw = src.test && typeof src.test === 'object' ? src.test : {};
   for (const key of TEST_KEYS) {
     const value = testRaw[key];
@@ -127,6 +135,16 @@ function mergeSettings(doc, patch) {
   for (const key of PARAM_BOOL_KEYS) {
     if (key in src && typeof src[key] === 'boolean') current.parameters[key] = src[key];
   }
+  for (const key of TOOL_ARG_KEYS) {
+    if (key in src && typeof src[key] === 'string') current.toolArgs[key] = src[key].trim();
+  }
+  if (src.toolArgs && typeof src.toolArgs === 'object') {
+    for (const key of TOOL_ARG_KEYS) {
+      if (key in src.toolArgs && typeof src.toolArgs[key] === 'string') {
+        current.toolArgs[key] = src.toolArgs[key].trim();
+      }
+    }
+  }
   if (src.test && typeof src.test === 'object') {
     for (const [key, value] of Object.entries(src.test)) {
       if (typeof value === 'string') current.test[key] = value;
@@ -138,8 +156,8 @@ function mergeSettings(doc, patch) {
   }
   // Unknown keys are preserved verbatim so a hand-edited file is never silently rewritten.
   for (const [key, value] of Object.entries(src)) {
-    if (key === 'test') continue;
-    if (TOOL_KEYS.includes(key) || PARAM_BOOL_KEYS.includes(key)) continue;
+    if (key === 'test' || key === 'toolArgs') continue;
+    if (TOOL_KEYS.includes(key) || PARAM_BOOL_KEYS.includes(key) || TOOL_ARG_KEYS.includes(key)) continue;
     if (key in current.toolchain) current.toolchain[key] = value;
     else current.parameters[key] = value;
   }
@@ -164,6 +182,8 @@ function toConfigKeys(settings) {
   const flat = {};
   for (const key of TOOL_KEYS) flat[`${SETTINGS_SECTION}.${key}`] = settings.toolchain[key];
   for (const key of PARAM_BOOL_KEYS) flat[`${SETTINGS_SECTION}.${key}`] = settings.parameters[key];
+  const args = normalizeToolArgs(settings.toolArgs);
+  for (const key of TOOL_ARG_KEYS) flat[`${SETTINGS_SECTION}.${key}`] = args[key];
   return flat;
 }
 
@@ -172,17 +192,24 @@ function fromConfigKeys(flat) {
   const src = flat && typeof flat === 'object' ? flat : {};
   const toolchain = {};
   const parameters = {};
+  const toolArgs = {};
   for (const key of TOOL_KEYS) toolchain[key] = src[`${SETTINGS_SECTION}.${key}`] ?? '';
   for (const key of PARAM_BOOL_KEYS) {
     parameters[key] = src[`${SETTINGS_SECTION}.${key}`] ?? DEFAULT_PARAMETERS[key];
   }
-  return { toolchain, parameters };
+  for (const key of TOOL_ARG_KEYS) {
+    toolArgs[key] = typeof src[`${SETTINGS_SECTION}.${key}`] === 'string'
+      ? src[`${SETTINGS_SECTION}.${key}`].trim()
+      : '';
+  }
+  return { toolchain, parameters, toolArgs };
 }
 
 module.exports = {
   SETTINGS_SECTION,
   TOOL_KEYS,
   PARAM_BOOL_KEYS,
+  TOOL_ARG_KEYS,
   TEST_KEYS,
   TEST_LIST_KEYS,
   DEFAULT_PARAMETERS,

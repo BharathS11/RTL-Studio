@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.17 — Per-Tool Extra Compilation & Simulation Arguments
+- **Extra Tool Arguments Settings (`src/toolArgs.js`, `package.json`, `src/settingsStore.js`):** Added separate **Compilation Arguments** and **Simulation Arguments** settings for each HDL tool (`rtlSchematic.ghdlCompileArgs`, `rtlSchematic.ghdlSimArgs`, `rtlSchematic.verilatorCompileArgs`, `rtlSchematic.verilatorSimArgs`, `rtlSchematic.slangCompileArgs`, `rtlSchematic.slangSimArgs`, `rtlSchematic.yosysCompileArgs`, `rtlSchematic.yosysSimArgs`), exposed in both the VS Code Settings menu and RTL Studio's **Extension Settings & Configuration** sidebar view, and persisted in `.rtl-studio.json`.
+- **Quote-Aware CLI Parsing & Separate Compilation vs. Simulation Wiring:**
+  - Added quote/escape-aware `splitArgs()` parsing and separate `getCompileArgs()` / `getSimArgs()` helpers in `src/toolArgs.js`.
+  - **Compilation arguments** are appended to `slang` linting (`src/hdlDiagnostics.js`), `ghdl -s` linting (`src/hdlDiagnostics.js`), `yosys` / `ghdl` / `read_slang` schematic elaboration (`src/yosysRunner.js`), standalone `slang --ast-json` (`src/slangTbRunner.js`), and testbench compilation (`src/extension.js`).
+  - **Simulation arguments** are passed strictly to simulation runs (`ghdl -r <tb> ...` after `-a`/`-e` when GHDL simulation args are configured, and compiled Verilator simulation binaries `./obj_dir/V<tb> ...` after `verilator --binary ...` when Verilator args are configured).
+- **Tests:** Added `test/toolArgs.test.js` covering quote-aware argument parsing, compile vs. simulation separation, `package.json` configuration declarations, `.rtl-studio.json` persistence, sidebar UI wiring, and CLI runner integration.
+
 ## 0.8.16 — VHDL Component Instantiation Hierarchy Resolution
 - **Fix (VHDL Component Instantiations):** `parseVhdlFile()` in `src/hdlIndex.js` previously only parsed VHDL-93+ direct entity instantiations (`label : entity work.foo`), missing classic VHDL component instantiations (`u0 : CPU port map (...)` and `u_alu : ALU generic map (...) port map (...)`) as well as VHDL-87/93 short-form `end;` / `end <arch>;` endings. Both are now parsed inside architecture bodies.
 - **Fix (Case-Insensitive VHDL Hierarchy & Library File Scope):** `HdlHierarchyProvider` (`src/hdlHierarchyView.js`) now resolves VHDL parent/child entity names case-insensitively and includes files explicitly added to the active project's **Libraries** alongside its **RTL Source Folders** (still excluding files outside the active project).

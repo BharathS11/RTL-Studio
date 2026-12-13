@@ -9,6 +9,7 @@ const { elaborateVhdlTestbench } = require('./vhdlTbRunner');
 const toolPaths = require('./toolPaths');
 const { HdlSourceIndex } = require('./hdlSourceIndex');
 const { ghdlStdFlag, slangStdValue, hasSystemVerilogFiles } = require('./languageStandards');
+const { getCompileArgs, formatYosysScriptArgs } = require('./toolArgs');
 
 const VHDL_EXTS = new Set(['.vhd', '.vhdl', '.vho', '.vht']);
 
@@ -530,8 +531,11 @@ function computeDotLandscapeLayout(graph, yosysPath, dotPath) {
  * Elaborate `topModule` using Yosys `read_slang` (SV/Verilog) or `yosys -m ghdl` (VHDL)
  * and build a clean graph model with blocks, ports, nets, landscape layout, and source metadata.
  */
-function elaborateModule({ yosysPath, targetFile, topModule, logger, toolchain, languageStandards }) {
+function elaborateModule({ yosysPath, targetFile, topModule, logger, toolchain, languageStandards, toolArgs }) {
   const tc = toolchain && typeof toolchain === 'object' ? toolchain : {};
+  const yosysExtra = getCompileArgs('yosys', toolArgs);
+  const ghdlExtraStr = formatYosysScriptArgs(getCompileArgs('ghdl', toolArgs));
+  const slangExtraStr = formatYosysScriptArgs(getCompileArgs('slang', toolArgs));
   return new Promise((resolve, reject) => {
     const t0 = Date.now();
     const vhdlMode = isVhdlFile(targetFile);
@@ -555,20 +559,22 @@ function elaborateModule({ yosysPath, targetFile, topModule, logger, toolchain, 
         // Default invocation is `ghdl --std=08 -fsynopsys`; -fsynopsys enables the legacy
         // Synopsys packages (std_logic_arith/_unsigned/_signed) used by Quartus/Altera VHDL.
         const vhdlStd = ghdlStdFlag(languageStandards);
+        const ghdlExtraPart = ghdlExtraStr ? ` ${ghdlExtraStr}` : '';
         const yosysScript = [
-          `ghdl ${vhdlStd} -fsynopsys --no-formal ${fileArgs} -e ${yosysQuote(modName)}`,
+          `ghdl ${vhdlStd} -fsynopsys --no-formal${ghdlExtraPart} ${fileArgs} -e ${yosysQuote(modName)}`,
           `hierarchy -check`,
           `proc`,
           `opt_clean`,
           `write_json ${yosysQuote(tmpJson)}`
         ].join('; ');
         execOpts.env = buildGhdlEnv(yosysPath);
-        if (logger) logger.cmd(yosysPath, ['-m', 'ghdl', '-p', `"${yosysScript}"`], projectRoot);
-        result = await runYosys(['-m', 'ghdl', '-p', yosysScript], execOpts);
+        if (logger) logger.cmd(yosysPath, ['-m', 'ghdl', ...yosysExtra, '-p', `"${yosysScript}"`], projectRoot);
+        result = await runYosys(['-m', 'ghdl', ...yosysExtra, '-p', yosysScript], execOpts);
       } else {
         const slangStd = slangStdValue(files, languageStandards);
+        const slangExtraPart = slangExtraStr ? ` ${slangExtraStr}` : '';
         const slangScript = [
-          `read_slang --std ${slangStd} --keep-hierarchy --allow-toplevel-iface-ports --ignore-timing --ignore-initial --ignore-assertions --top ${yosysQuote(modName)} ${fileArgs}`,
+          `read_slang --std ${slangStd} --keep-hierarchy --allow-toplevel-iface-ports --ignore-timing --ignore-initial --ignore-assertions${slangExtraPart} --top ${yosysQuote(modName)} ${fileArgs}`,
           `hierarchy -top ${yosysQuote(modName)}`,
           `proc`,
           `opt_clean`,
@@ -576,14 +582,14 @@ function elaborateModule({ yosysPath, targetFile, topModule, logger, toolchain, 
           `write_json ${yosysQuote(tmpJson)}`
         ].join('; ');
 
-        if (logger) logger.cmd(yosysPath, ['-p', `"${slangScript}"`], projectRoot);
-        result = await runYosys(['-p', slangScript], execOpts);
+        if (logger) logger.cmd(yosysPath, [...yosysExtra, '-p', `"${slangScript}"`], projectRoot);
+        result = await runYosys([...yosysExtra, '-p', slangScript], execOpts);
 
         // On Linux / some OSS CAD Suite builds, read_slang is a loadable plugin (-m slang)
         if (result.err && /No such command:\s*read_slang/i.test((result.stderr || '') + (result.stdout || ''))) {
           if (logger) logger.info('read_slang not built-in; retrying with yosys -m slang…');
-          if (logger) logger.cmd(yosysPath, ['-m', 'slang', '-p', `"${slangScript}"`], projectRoot);
-          result = await runYosys(['-m', 'slang', '-p', slangScript], execOpts);
+          if (logger) logger.cmd(yosysPath, ['-m', 'slang', ...yosysExtra, '-p', `"${slangScript}"`], projectRoot);
+          result = await runYosys(['-m', 'slang', ...yosysExtra, '-p', slangScript], execOpts);
         }
 
         // If slang plugin is not installed in this Yosys build, fall back to built-in read_verilog
@@ -598,8 +604,8 @@ function elaborateModule({ yosysPath, targetFile, topModule, logger, toolchain, 
             `write_json ${yosysQuote(tmpJson)}`
           ].join('; ');
           if (logger) logger.info(`yosys slang plugin unavailable; falling back to ${readCmd}…`);
-          if (logger) logger.cmd(yosysPath, ['-p', `"${verilogScript}"`], projectRoot);
-          result = await runYosys(['-p', verilogScript], execOpts);
+          if (logger) logger.cmd(yosysPath, [...yosysExtra, '-p', `"${verilogScript}"`], projectRoot);
+          result = await runYosys([...yosysExtra, '-p', verilogScript], execOpts);
         }
       }
 
@@ -629,7 +635,7 @@ function elaborateModule({ yosysPath, targetFile, topModule, logger, toolchain, 
         // Automatic fallback to standalone slang AST for non-synthesizable SV/Verilog testbenches
         try {
           const slangPath = toolPaths.resolveToolPath('slang', tc.slang, yosysPath);
-          if (logger) logger.cmd(slangPath, ['--ast-json', '-', '--top', modName, ...files], projectRoot);
+          if (logger) logger.cmd(slangPath, ['--ast-json', '-', '--top', modName, ...getCompileArgs('slang', toolArgs), ...files], projectRoot);
           const tbGraph = await elaborateTestbenchWithSlang({
             yosysPath,
             targetFile,
@@ -637,7 +643,8 @@ function elaborateModule({ yosysPath, targetFile, topModule, logger, toolchain, 
             files,
             projectRoot,
             slangPath: tc.slang,
-            languageStandards
+            languageStandards,
+            toolArgs
           });
           tbGraph.layout = await computeDotLandscapeLayout(tbGraph, yosysPath, tc.dot);
           if (logger) logger.info(`Elaborated testbench ${modName} in ${Date.now() - t0}ms (${tbGraph.blocks.length} blocks, ${tbGraph.nets.length} nets)`);

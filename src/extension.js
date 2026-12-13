@@ -15,6 +15,14 @@ const { promptToolchainSetupIfNeeded, resolveEffectiveYosysPath } = require('./t
 const toolPaths = require('./toolPaths');
 const settingsStore = require('./settingsStore');
 const {
+  TOOL_ARG_KEYS,
+  normalizeToolArgs,
+  getCompileArgs,
+  getSimArgs,
+  buildVerilatorCompileArgs,
+  buildGhdlSimArgs
+} = require('./toolArgs');
+const {
   VERILOG_STANDARDS,
   SYSTEMVERILOG_STANDARDS,
   VHDL_STANDARDS,
@@ -61,6 +69,29 @@ function getYosysPath() {
 }
 
 /**
+ * Read extra compilation and simulation arguments for each HDL tool,
+ * combining the workspace settings file with VS Code configuration.
+ */
+function getToolArgs(projectManager) {
+  const cfg = vscode.workspace.getConfiguration(settingsStore.SETTINGS_SECTION);
+  const saved = (projectManager && typeof projectManager.getSettings === 'function')
+    ? ((projectManager.getSettings() || {}).toolArgs || {})
+    : {};
+  const merged = {};
+  for (const key of TOOL_ARG_KEYS) {
+    const configured = readConfiguredValue(cfg, key);
+    if (typeof configured === 'string') {
+      merged[key] = configured;
+    } else if (typeof saved[key] === 'string' && saved[key].trim() !== '') {
+      merged[key] = saved[key];
+    } else {
+      merged[key] = cfg.get(key, '') || '';
+    }
+  }
+  return normalizeToolArgs(merged);
+}
+
+/**
  * Mirror the current `rtlSchematic.*` configuration into the workspace settings file
  * so the file is always the single source of truth for locations and parameters.
  * Only keys the user actually changed are written.
@@ -83,7 +114,7 @@ function captureSettingsIntoFile(projectManager) {
   if (!projectManager || typeof projectManager.updateSettings !== 'function') return;
   const cfg = vscode.workspace.getConfiguration(settingsStore.SETTINGS_SECTION);
   const patch = {};
-  for (const key of [...settingsStore.TOOL_KEYS, ...settingsStore.PARAM_BOOL_KEYS]) {
+  for (const key of [...settingsStore.TOOL_KEYS, ...settingsStore.PARAM_BOOL_KEYS, ...settingsStore.TOOL_ARG_KEYS]) {
     const value = readConfiguredValue(cfg, key);
     if (value !== undefined) patch[key] = value;
   }
@@ -476,7 +507,8 @@ async function loadAndRenderModule(context, targetFile, topModule, mode = 'push'
         topModule: modName,
         logger: activeLogger,
         toolchain: getToolchain(),
-        languageStandards: activeProjectManager ? activeProjectManager.getEffectiveLanguageStandardsForFile(targetFile) : undefined
+        languageStandards: activeProjectManager ? activeProjectManager.getEffectiveLanguageStandardsForFile(targetFile) : undefined,
+        toolArgs: getToolArgs(activeProjectManager)
       });
       graphCache.set(graph.moduleName, graph);
     } catch (err) {
@@ -585,6 +617,7 @@ function activate(context) {
   const tbOutputProvider = new TestbenchOutputTreeProvider(projectManager);
   const diagManager = new HdlDiagnosticsManager(getYosysPath, {
     getLanguageStandards: (filePath) => projectManager.getEffectiveLanguageStandardsForFile(filePath),
+    getToolArgs: () => getToolArgs(projectManager),
     onStart: (msg) => setStatusBusy(msg),
     onEnd: () => setStatusReady(hdlIndex),
     logger
@@ -1022,9 +1055,15 @@ function activate(context) {
       const tbName = node.moduleType || path.basename(node.file);
       setStatusBusy(`Compiling testbench ${tbName}…`);
       const t0 = Date.now();
+      const runExec = (bin, cliArgs, cwd, env) => new Promise((resolve) => {
+        execFile(bin, cliArgs, { cwd, timeout: 60000, env }, (err, stdout, stderr) => {
+          const text = ((stdout || '') + '\n' + (stderr || '')).trim();
+          resolve({ err, text });
+        });
+      });
       try {
         const toolchain = getToolchain();
-        const tool = node.isVhdl ? toolchain.ghdl : toolchain.slang;
+        const toolArgs = getToolArgs(projectManager);
         const allFiles = projectManager.getResolvedLibraryFiles()
           .filter(f => f.isVhdl === !!node.isVhdl && fs.existsSync(f.absPath))
           .map(f => f.absPath);
@@ -1038,25 +1077,104 @@ function activate(context) {
         };
         allFiles.sort((a, b) => rankFile(a) - rankFile(b) || a.localeCompare(b));
         const standards = projectManager.getEffectiveLanguageStandardsForFile(node.file);
-        const args = node.isVhdl
-          ? (() => {
-              const libInfo = projectManager.getLibraryForFile(node.file);
-              const workArg = libInfo && libInfo.library && libInfo.library.name
-                ? [`--work=${libInfo.library.name}`]
-                : [];
-              return ['-s', ghdlStdFlag(standards), ...workArg, '-fsynopsys', ...allFiles];
-            })()
-          : [...slangStdArgs(allFiles, standards), '--timescale', '1ns/1ps', '--allow-use-before-declare', '--top', tbName, ...allFiles];
         const runCwd = primaryRoot || path.dirname(node.file);
-        logger.cmd(tool, args, runCwd);
-        const res = await new Promise((resolve) => {
-          execFile(tool, args, { cwd: runCwd, timeout: 30000 }, (err, stdout, stderr) => {
-            const log = ((stdout || '') + '\n' + (stderr || '')).trim() || 'Clean compile (0 errors, 0 warnings).';
-            const errors = (log.match(/\berror:/gi) || []).length;
-            const warnings = (log.match(/\bwarning:/gi) || []).length;
-            resolve({ passed: !err && errors === 0, errors, warnings, log });
-          });
-        });
+        const logs = [];
+        let failed = false;
+
+        if (node.isVhdl) {
+          const ghdlBin = toolchain.ghdl;
+          const stdFlag = ghdlStdFlag(standards);
+          const libInfo = projectManager.getLibraryForFile(node.file);
+          const workArg = libInfo && libInfo.library && libInfo.library.name
+            ? [`--work=${libInfo.library.name}`]
+            : [];
+          const ghdlCompileExtra = getCompileArgs('ghdl', toolArgs);
+          const ghdlSimExtra = getSimArgs('ghdl', toolArgs);
+          const ghdlEnv = toolPaths.buildToolEnv({ binDir: toolPaths.binDirOf(toolchain.yosys) });
+
+          if (ghdlSimExtra.length > 0) {
+            // Separate compilation (-a / -e with compile args) and simulation (-r with sim args)
+            const analyzeArgs = ['-a', stdFlag, ...workArg, '-fsynopsys', ...ghdlCompileExtra, ...allFiles];
+            logger.cmd(ghdlBin, analyzeArgs, runCwd);
+            const aRes = await runExec(ghdlBin, analyzeArgs, runCwd, ghdlEnv);
+            if (aRes.text) logs.push(aRes.text);
+            if (aRes.err) {
+              failed = true;
+            } else {
+              const elabArgs = ['-e', stdFlag, ...workArg, '-fsynopsys', ...ghdlCompileExtra, tbName];
+              logger.cmd(ghdlBin, elabArgs, runCwd);
+              const eRes = await runExec(ghdlBin, elabArgs, runCwd, ghdlEnv);
+              if (eRes.text) logs.push(eRes.text);
+              if (eRes.err) {
+                failed = true;
+              } else {
+                setStatusBusy(`Simulating testbench ${tbName}…`);
+                const simArgs = buildGhdlSimArgs({ stdFlag, workArg, topModule: tbName, extraSimArgs: ghdlSimExtra });
+                logger.cmd(ghdlBin, simArgs, runCwd);
+                const rRes = await runExec(ghdlBin, simArgs, runCwd, ghdlEnv);
+                if (rRes.text) logs.push(rRes.text);
+                if (rRes.err) failed = true;
+              }
+            }
+          } else {
+            const checkArgs = ['-s', stdFlag, ...workArg, '-fsynopsys', ...ghdlCompileExtra, ...allFiles];
+            logger.cmd(ghdlBin, checkArgs, runCwd);
+            const cRes = await runExec(ghdlBin, checkArgs, runCwd, ghdlEnv);
+            if (cRes.text) logs.push(cRes.text);
+            if (cRes.err) failed = true;
+          }
+        } else {
+          const slangCompileExtra = getCompileArgs('slang', toolArgs);
+          const verilatorCompileExtra = getCompileArgs('verilator', toolArgs);
+          const verilatorSimExtra = getSimArgs('verilator', toolArgs);
+
+          const slangArgs = [
+            ...slangStdArgs(allFiles, standards),
+            '--timescale', '1ns/1ps',
+            '--allow-use-before-declare',
+            ...slangCompileExtra,
+            '--top', tbName,
+            ...allFiles
+          ];
+          logger.cmd(toolchain.slang, slangArgs, runCwd);
+          const sRes = await runExec(toolchain.slang, slangArgs, runCwd);
+          if (sRes.text) logs.push(sRes.text);
+          if (sRes.err) failed = true;
+
+          // If Verilator compile or simulation args are configured, compile with compile args
+          // and run the generated simulation binary with simulation args separately.
+          if (!failed && (verilatorCompileExtra.length > 0 || verilatorSimExtra.length > 0)) {
+            const verilatorBin = toolPaths.findOnPath('verilator') || 'verilator';
+            const outDir = path.join(runCwd, 'obj_dir');
+            const vCompileArgs = buildVerilatorCompileArgs({
+              topModule: tbName,
+              files: allFiles,
+              extraCompileArgs: verilatorCompileExtra,
+              outDir
+            });
+            setStatusBusy(`Compiling ${tbName} with Verilator…`);
+            logger.cmd(verilatorBin, vCompileArgs, runCwd);
+            const vcRes = await runExec(verilatorBin, vCompileArgs, runCwd);
+            if (vcRes.text) logs.push(vcRes.text);
+            if (vcRes.err) {
+              failed = true;
+            } else {
+              const simBin = path.join(outDir, `V${tbName}`);
+              if (fs.existsSync(simBin)) {
+                setStatusBusy(`Simulating ${tbName} with Verilator…`);
+                logger.cmd(simBin, verilatorSimExtra, runCwd);
+                const vsRes = await runExec(simBin, verilatorSimExtra, runCwd);
+                if (vsRes.text) logs.push(vsRes.text);
+                if (vsRes.err) failed = true;
+              }
+            }
+          }
+        }
+
+        const log = logs.filter(Boolean).join('\n').trim() || 'Clean compile (0 errors, 0 warnings).';
+        const errors = (log.match(/\berror:/gi) || []).length;
+        const warnings = (log.match(/\bwarning:/gi) || []).length;
+        const res = { passed: !failed && errors === 0, errors, warnings, log };
         const durationMs = Date.now() - t0;
         projectManager.recordTestbenchResult({ name: tbName, file: node.file, durationMs, ...res });
         logger.info(`Testbench check ${tbName}: ${res.passed ? 'PASS' : 'FAIL'} in ${durationMs}ms (${res.errors} errors, ${res.warnings} warnings)`);
@@ -1124,6 +1242,7 @@ function activate(context) {
       const saveUri = await vscode.window.showSaveDialog({ defaultUri, filters: { 'JSON': ['json'] } });
       if (!saveUri) return;
       const cfg = vscode.workspace.getConfiguration('rtlSchematic');
+      const exportedToolArgs = getToolArgs(projectManager);
       const bundle = projectManager.exportBundle({
         yosysPath: cfg.get('yosysPath'),
         slangPath: cfg.get('slangPath'),
@@ -1132,7 +1251,8 @@ function activate(context) {
         enableLinting: cfg.get('enableLinting'),
         lintOnOpen: cfg.get('lintOnOpen'),
         showCodeLenses: cfg.get('showCodeLenses'),
-        hideClkRstByDefault: cfg.get('hideClkRstByDefault')
+        hideClkRstByDefault: cfg.get('hideClkRstByDefault'),
+        ...exportedToolArgs
       });
       fs.writeFileSync(saveUri.fsPath, JSON.stringify(bundle, null, 2) + '\n', 'utf8');
       vscode.window.showInformationMessage(`Exported RTL Studio settings to ${saveUri.fsPath}`);
