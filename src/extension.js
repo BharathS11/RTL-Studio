@@ -1296,13 +1296,9 @@ function activate(context) {
       if (data.extensionSettings) {
         const cfg = vscode.workspace.getConfiguration('rtlStudio');
         if (typeof cfg.update === 'function') {
-          const globalKeys = new Set([...settingsStore.TOOL_KEYS, ...settingsStore.TOOL_ARG_KEYS]);
           for (const [k, v] of Object.entries(data.extensionSettings)) {
             if (v !== undefined) {
-              const target = globalKeys.has(k)
-                ? vscode.ConfigurationTarget.Global
-                : vscode.ConfigurationTarget.Workspace;
-              await cfg.update(k, v, target);
+              await cfg.update(k, v, vscode.ConfigurationTarget.Global);
             }
           }
         }

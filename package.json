@@ -133,7 +133,7 @@
         },
         {
           "id": "rtlStudio.configurationView",
-          "name": "Extension Settings & Configuration",
+          "name": "Tools & Configuration",
           "type": "webview"
         }
       ]
@@ -461,41 +461,49 @@
         "rtlStudio.yosysPath": {
           "type": "string",
           "default": "",
+          "scope": "application",
           "description": "Path to Yosys binary in OSS CAD Suite (defaults to ~/oss-cad-suite/bin/yosys; slang, dot, and ghdl are resolved from the same bin directory)."
         },
         "rtlStudio.slangPath": {
           "type": "string",
           "default": "",
+          "scope": "application",
           "description": "Path to the `slang` binary used for SystemVerilog linting and testbench elaboration. Leave empty to auto-detect next to yosys, in a standard OSS CAD Suite install, or on PATH."
         },
         "rtlStudio.ghdlPath": {
           "type": "string",
           "default": "",
+          "scope": "application",
           "description": "Path to the `ghdl` binary used for VHDL linting and VHDL diagrams. Leave empty to auto-detect next to yosys, in a standard OSS CAD Suite install, or on PATH."
         },
         "rtlStudio.dotPath": {
           "type": "string",
           "default": "",
+          "scope": "application",
           "description": "Path to the Graphviz `dot` binary used for diagram layout. Leave empty to auto-detect next to yosys, in a standard OSS CAD Suite install, or on PATH."
         },
         "rtlStudio.enableLinting": {
           "type": "boolean",
           "default": true,
+          "scope": "application",
           "description": "Enable real-time project-wide SystemVerilog/Verilog linting (slang) and VHDL linting (ghdl)."
         },
         "rtlStudio.lintOnOpen": {
           "type": "boolean",
           "default": true,
+          "scope": "application",
           "description": "Automatically compile/lint SystemVerilog, Verilog, and VHDL files when opened or saved."
         },
         "rtlStudio.showCodeLenses": {
           "type": "boolean",
           "default": true,
+          "scope": "application",
           "description": "Show inline CodeLens actions (Open Schematic, reference counts) above module, interface, and entity declarations."
         },
         "rtlStudio.hideClkRstByDefault": {
           "type": "boolean",
           "default": false,
+          "scope": "application",
           "description": "Hide clock and reset nets by default when opening an RTL diagram."
         },
         "rtlStudio.ghdlCompileArgs": {

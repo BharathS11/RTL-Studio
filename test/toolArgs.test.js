@@ -179,11 +179,24 @@ test('settingsStore and RtlProjectManager persist toolArgs cleanly', () => {
   }
 });
 
-test('extra tool arguments are removed from sidebar webview and managed in VS Code Global Settings', () => {
+test('sidebar webview removes Project Sources, Language Standards, and Extension Settings in favor of Global Settings', () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(EXT_ROOT, 'package.json'), 'utf8'));
+  const props = pkg.contributes.configuration.properties;
+  for (const key of ['yosysPath', 'slangPath', 'ghdlPath', 'dotPath', 'enableLinting', 'lintOnOpen', 'showCodeLenses', 'hideClkRstByDefault']) {
+    assert.equal(props[`rtlStudio.${key}`].scope, 'application', `rtlStudio.${key} must be scoped to Global Settings (application)`);
+  }
+
   const src = fs.readFileSync(path.join(EXT_ROOT, 'src', 'sidebarViews.js'), 'utf8');
-  assert.ok(!src.includes('Extra Tool Arguments (Compilation &amp; Simulation)'), 'Extra Tool Arguments should not be rendered in the sidebar');
-  assert.ok(!src.includes('tool-arg-card'), 'Sidebar should not render per-tool argument cards');
-  assert.ok(src.includes("'@ext:2siliconai.rtl-studio'"), 'Open Global Settings button should filter directly to RTLStudio extension settings');
+  const configWebviewIdx = src.indexOf('class ConfigurationWebviewProvider');
+  assert.ok(configWebviewIdx > 0, 'ConfigurationWebviewProvider must exist in sidebarViews.js');
+  const webviewSrc = src.slice(configWebviewIdx);
+  assert.ok(!webviewSrc.includes('Extra Tool Arguments (Compilation &amp; Simulation)'), 'Extra Tool Arguments should not be rendered in the sidebar');
+  assert.ok(!webviewSrc.includes('tool-arg-card'), 'Sidebar should not render per-tool argument cards');
+  assert.ok(!webviewSrc.includes('Project Sources &amp; Libraries'), 'Project Sources & Libraries should not be duplicated in the configuration sidebar');
+  assert.ok(!webviewSrc.includes('Project Language Standards'), 'Project Language Standards should not be duplicated in the configuration sidebar');
+  assert.ok(!webviewSrc.includes('id="enableLinting"'), 'Extension Settings checkboxes should not be rendered in the sidebar');
+  assert.ok(!webviewSrc.includes('id="yosysPath"'), 'Extension Settings tool path inputs should not be rendered in the sidebar');
+  assert.ok(webviewSrc.includes("'@ext:2siliconai.rtl-studio'"), 'Open Global Settings button should filter directly to RTLStudio extension settings');
 });
 
 test('CLI runners wire compile args and simulation args separately', () => {

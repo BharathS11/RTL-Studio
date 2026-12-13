@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.23 — Streamline Sidebar & Move All Extension Settings to Global Settings
+- **Streamlined Sidebar (`src/sidebarViews.js`, `package.json`):** Removed the duplicate **Project Sources & Libraries**, **Project Language Standards**, and **Extension Settings** (tool binary paths and checkboxes) sections from the sidebar configuration panel, renaming it to **Tools & Configuration** with the toolchain setup, verification, update, Global Settings, export/load, and documentation actions.
+- **All Extension Settings in Global Settings (`package.json`, `src/extension.js`, `src/sidebarViews.js`):** Scoped `rtlStudio.enableLinting`, `rtlStudio.lintOnOpen`, `rtlStudio.showCodeLenses`, `rtlStudio.hideClkRstByDefault`, and the 4 tool path settings (`yosysPath`, `slangPath`, `ghdlPath`, `dotPath`) to VS Code **Global Settings** (`scope: "application"`), matching the 8 extra tool argument settings.
+- **Tests:** Updated `test/toolArgs.test.js`, `test/standardsAndToolchain.test.js`, and `test/extension.test.js` to verify all 16 `rtlStudio.*` settings are scoped to Global Settings and that the removed sections no longer appear in the sidebar webview.
+
 ## 0.8.22 — Simulation Working Directory `sim/work`
 - **Simulation Directory (`src/projectManager.js`):** Changed the active project simulation directory from `<project_folder>/sim` to `<project_folder>/sim/work` (automatically created before running testbenches and scanned by `findWaveformFiles()` for `.fst`/`.vcd`/`.ghw` waveforms).
 - **Tests:** Updated `test/projectSetup.test.js` to verify `<project_folder>/sim/work` resolution and waveform discovery.

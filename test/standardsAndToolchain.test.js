@@ -123,10 +123,9 @@ test('sidebarViews, toolchainInstaller, hdlDiagnostics, yosysRunner, slangTbRunn
   }
 
   const sidebarSrc = fs.readFileSync(path.join(root, 'src', 'sidebarViews.js'), 'utf8');
-  assert.ok(sidebarSrc.includes('id="verilogStandard"'), 'sidebar has Verilog standard dropdown');
-  assert.ok(sidebarSrc.includes('id="systemVerilogStandard"'), 'sidebar has SystemVerilog standard dropdown');
-  assert.ok(sidebarSrc.includes('id="vhdlStandard"'), 'sidebar has VHDL standard dropdown');
-  assert.ok(sidebarSrc.includes('updateLanguageStandard'), 'sidebar handles updateLanguageStandard message');
+  assert.ok(!sidebarSrc.includes('id="verilogStandard"'), 'sidebar webview should not duplicate Verilog standard dropdown');
+  assert.ok(!sidebarSrc.includes('id="systemVerilogStandard"'), 'sidebar webview should not duplicate SystemVerilog standard dropdown');
+  assert.ok(!sidebarSrc.includes('id="vhdlStandard"'), 'sidebar webview should not duplicate VHDL standard dropdown');
   assert.ok(sidebarSrc.includes('ConfigurationTarget.Global'), 'sidebar saves tool paths to Global Settings');
   assert.ok(sidebarSrc.includes('rtlStudio.configureLanguageStandards'), 'Files & Libraries exposes Language Standards item');
 

@@ -679,16 +679,13 @@ test('RTL Studio sidebar registers all views, discovers libraries & testbenches,
   const checks = await verifyToolchainSetup();
   assert.ok(checks.every(c => c.ok), `All toolchain checks should pass: ${JSON.stringify(checks)}`);
 
-  // The settings panel must expose a path field for every tool it resolves
+  // The Tools & Configuration panel exposes Global Settings and toolchain actions without duplicating settings inputs
   const configProvider = harness.webviewViewProviders.get('rtlStudio.configurationView');
   const html = configProvider._buildHtml({ asWebviewUri: (v) => v, cspSource: '' });
-  for (const key of ['yosysPath', 'slangPath', 'ghdlPath', 'dotPath']) {
-    assert.ok(html.includes(`id="${key}"`), `Settings panel should expose a ${key} field`);
-    assert.ok(
-      html.includes(`$('${key}').onchange`) || html.includes(`$(key).onchange`),
-      `Settings panel should wire ${key} updates`
-    );
-    assert.ok(html.includes(`msg.settings.${key}`), `Settings panel should sync ${key} from the extension`);
+  assert.ok(html.includes('id="btnGlobalSettings"'), 'Tools & Configuration panel should expose Open Global Settings Menu');
+  assert.ok(html.includes('id="btnVerify"'), 'Tools & Configuration panel should expose Verify Setup');
+  for (const key of ['yosysPath', 'slangPath', 'ghdlPath', 'dotPath', 'enableLinting']) {
+    assert.ok(!html.includes(`id="${key}"`), `Tools & Configuration panel should not duplicate Global Setting ${key}`);
   }
 });
 
