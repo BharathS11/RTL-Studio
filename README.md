@@ -1,4 +1,4 @@
-# RTLStudio — HDL IDE & Interactive Block Diagrams
+# RTLStudio — HDL IDE w/ Interactive Block Diagrams
 
 **RTLStudio** brings hardware engineering intelligence and interactive RTL/testbench schematic visualization directly into Visual Studio Code for **SystemVerilog (IEEE 1800-2023)**, **Verilog (IEEE 1364-2005)**, and **VHDL (IEEE 1076-2019)**.
 
