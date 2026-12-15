@@ -2,7 +2,7 @@
   "name": "rtl-studio",
   "displayName": "RTLStudio",
   "description": "VHDL-2019, Verilog-2005, and SystemVerilog-2023 syntax highlighting, code navigation, real-time slang/ghdl linting, design hierarchy, and interactive RTL/testbench diagrams.",
-  "version": "0.8.24",
+  "version": "0.8.25",
   "publisher": "2siliconai",
   "repository": {
     "type": "git",
