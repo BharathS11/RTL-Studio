@@ -4,7 +4,7 @@ const vscode = require('vscode');
 const path = require('path');
 const fs = require('fs');
 const { execFile } = require('child_process');
-const { elaborateModule, extractModuleName, findInstantiatedDut, isVhdlFile } = require('./yosysRunner');
+const { elaborateModule, estimateGateStats, extractModuleName, findInstantiatedDut, isVhdlFile } = require('./yosysRunner');
 const { HdlProjectIndex, isHdlFile } = require('./hdlIndex');
 const { registerHdlLanguageFeatures } = require('./hdlLanguageFeatures');
 const { HdlDiagnosticsManager } = require('./hdlDiagnostics');
@@ -390,6 +390,7 @@ function getWebviewHtml(context, webview) {
     </div>
     <div id="controls">
       <input id="searchBox" type="text" placeholder="Search blocks, nets, ports..." />
+      <button id="btnStats" title="Show Yosys / GHDL cell and gate count statistics">Stats</button>
       <button id="btnClkRst" title="Toggle clock/reset nets">Hide clk/rst</button>
       <button id="btnFit" title="Fit diagram to view">Fit</button>
       <button id="btnZoomIn" title="Zoom in">+</button>
@@ -400,6 +401,13 @@ function getWebviewHtml(context, webview) {
   </div>
   <div id="canvasWrap">
     <div id="loadingOverlay" class="hidden">Elaborating RTL with Yosys read_slang…</div>
+    <aside id="statsDrawer" class="hidden" aria-label="Design Statistics">
+      <div id="statsHeader">
+        <span id="statsTitle">Statistics</span>
+        <button id="btnCloseStats" class="icon-btn" title="Close Statistics">✕</button>
+      </div>
+      <div id="statsBody"></div>
+    </aside>
     <svg id="schematicSvg" xmlns="http://www.w3.org/2000/svg">
       <g id="viewport"></g>
     </svg>
@@ -536,6 +544,47 @@ async function loadAndRenderModule(context, targetFile, topModule, mode = 'push'
         if (saveUri && msg.svgText) {
           fs.writeFileSync(saveUri.fsPath, msg.svgText, 'utf8');
           vscode.window.showInformationMessage(`Saved schematic to ${saveUri.fsPath}`);
+        }
+      } else if (msg.type === 'estimateGateStats') {
+        if (!currentTargetFile || !currentGraph) return;
+        const reqMod = currentGraph.moduleName;
+        if (currentGraph.gateStats) {
+          currentPanel.webview.postMessage({
+            type: 'gateStatsResult',
+            moduleName: reqMod,
+            stats: currentGraph.gateStats
+          });
+          return;
+        }
+        try {
+          const gateStats = await estimateGateStats({
+            yosysPath: getYosysPath(),
+            targetFile: currentTargetFile,
+            topModule: reqMod,
+            logger: activeLogger,
+            languageStandards: activeProjectManager
+              ? activeProjectManager.getEffectiveLanguageStandardsForFile(currentTargetFile)
+              : undefined,
+            toolArgs: getToolArgs(activeProjectManager)
+          });
+          if (currentGraph && currentGraph.moduleName === reqMod) {
+            currentGraph.gateStats = gateStats;
+          }
+          if (currentPanel) {
+            currentPanel.webview.postMessage({
+              type: 'gateStatsResult',
+              moduleName: reqMod,
+              stats: gateStats
+            });
+          }
+        } catch (err) {
+          if (currentPanel) {
+            currentPanel.webview.postMessage({
+              type: 'gateStatsError',
+              moduleName: reqMod,
+              message: err && err.message ? err.message : 'Gate-level synthesis failed.'
+            });
+          }
         }
       }
     });

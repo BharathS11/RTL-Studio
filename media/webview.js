@@ -11,6 +11,11 @@
   const inspectorText = document.getElementById('inspectorText');
   const btnGoToDef = document.getElementById('btnGoToDef');
   const btnClkRst = document.getElementById('btnClkRst');
+  const btnStats = document.getElementById('btnStats');
+  const statsDrawer = document.getElementById('statsDrawer');
+  const statsTitle = document.getElementById('statsTitle');
+  const statsBody = document.getElementById('statsBody');
+  const btnCloseStats = document.getElementById('btnCloseStats');
   const btnBack = document.getElementById('btnBack');
   const btnForward = document.getElementById('btnForward');
   const searchBox = document.getElementById('searchBox');
@@ -24,6 +29,10 @@
   let hideClkRst = false;
   let canGoBack = false;
   let canGoForward = false;
+  let statsDrawerOpen = false;
+  let statsScope = 'module'; // 'module' | 'hierarchy'
+  let gateStatsLoading = false;
+  let gateStatsError = '';
 
   // Pan / zoom transform state
   let tx = 40;
@@ -777,7 +786,213 @@
     applyClkRstFilter();
     loadingOverlay.classList.add('hidden');
     updateInspector(null, null);
+    gateStatsLoading = false;
+    gateStatsError = '';
+    updateStatsUI();
     requestAnimationFrame(fitToView);
+  }
+
+  function formatStatSource(src) {
+    if (src === 'yosys+ghdl') return 'Yosys + GHDL (RTL)';
+    if (src === 'yosys') return 'Yosys (RTL)';
+    if (src === 'yosys+ghdl-gate') return 'Yosys + GHDL (Gate-Level)';
+    if (src === 'yosys-gate') return 'Yosys (Gate-Level)';
+    if (src === 'vhdl-structural') return 'VHDL Structural';
+    if (src === 'slang-ast') return 'Slang AST (Structural)';
+    return src || 'RTL';
+  }
+
+  function updateStatsButton() {
+    if (!btnStats) return;
+    const st = currentGraph && currentGraph.stats;
+    if (!st || !st.module) {
+      btnStats.textContent = 'Stats';
+      btnStats.classList.toggle('active-toggle', statsDrawerOpen);
+      return;
+    }
+    const active = (statsScope === 'hierarchy' && st.hierarchy) ? st.hierarchy : st.module;
+    const parts = [`${active.totalCells} cells`];
+    if (active.flipFlops > 0) parts.push(`${active.flipFlops} FFs`);
+    else if (active.submodules > 0) parts.push(`${active.submodules} sub`);
+    btnStats.textContent = `Stats: ${parts.join(' · ')}`;
+    btnStats.classList.toggle('active-toggle', statsDrawerOpen);
+  }
+
+  function buildMetricGrid(summary, includeSubmodules) {
+    const grid = document.createElement('div');
+    grid.className = 'stats-grid';
+    const items = [
+      ['Total Cells', summary.totalCells],
+      ['Flip-Flops', summary.flipFlops],
+      ['Muxes', summary.muxes],
+      ['Logic Gates', summary.logic],
+      ['Arith / Cmp', summary.arith],
+      ['Wire Bits', summary.wireBits]
+    ];
+    if (includeSubmodules && summary.submodules > 0) {
+      items.push(['Submodules', summary.submodules]);
+    }
+    if (summary.memories > 0 || summary.memoryBits > 0) {
+      items.push(['Memories', summary.memoryBits > 0 ? `${summary.memories} (${summary.memoryBits}b)` : summary.memories]);
+    }
+    for (const [label, value] of items) {
+      const card = document.createElement('div');
+      card.className = 'stats-card';
+      const v = document.createElement('div');
+      v.className = 'stats-card-val';
+      v.textContent = typeof value === 'number' ? value.toLocaleString() : String(value);
+      const l = document.createElement('div');
+      l.className = 'stats-card-lbl';
+      l.textContent = label;
+      card.appendChild(v);
+      card.appendChild(l);
+      grid.appendChild(card);
+    }
+    return grid;
+  }
+
+  function buildCellTable(byType) {
+    const table = document.createElement('table');
+    table.className = 'stats-table';
+    const thead = document.createElement('thead');
+    const hr = document.createElement('tr');
+    const th1 = document.createElement('th');
+    th1.textContent = 'Cell Type';
+    const th2 = document.createElement('th');
+    th2.className = 'num';
+    th2.textContent = 'Count';
+    hr.appendChild(th1);
+    hr.appendChild(th2);
+    thead.appendChild(hr);
+    table.appendChild(thead);
+
+    const tbody = document.createElement('tbody');
+    for (const row of byType) {
+      const tr = document.createElement('tr');
+      const td1 = document.createElement('td');
+      td1.textContent = row.type;
+      const td2 = document.createElement('td');
+      td2.className = 'num';
+      td2.textContent = row.count.toLocaleString();
+      tr.appendChild(td1);
+      tr.appendChild(td2);
+      tbody.appendChild(tr);
+    }
+    table.appendChild(tbody);
+    return table;
+  }
+
+  function renderStatsDrawer() {
+    if (!statsDrawer || !statsBody) return;
+    statsDrawer.classList.toggle('hidden', !statsDrawerOpen);
+    if (!statsDrawerOpen) return;
+
+    statsBody.innerHTML = '';
+    if (!currentGraph || !currentGraph.stats) {
+      if (statsTitle) statsTitle.textContent = 'Design Statistics';
+      const empty = document.createElement('div');
+      empty.className = 'stats-hint';
+      empty.textContent = 'No statistics available for this view.';
+      statsBody.appendChild(empty);
+      return;
+    }
+
+    const st = currentGraph.stats;
+    if (statsTitle) statsTitle.textContent = `Statistics — ${currentGraph.moduleName}`;
+
+    // Meta row: source badge + Module / Hierarchy toggle
+    const metaRow = document.createElement('div');
+    metaRow.className = 'stats-meta-row';
+    const badge = document.createElement('span');
+    badge.className = 'stats-badge';
+    badge.textContent = formatStatSource(st.source);
+    metaRow.appendChild(badge);
+
+    if (st.hierarchy) {
+      const tabs = document.createElement('div');
+      tabs.className = 'stats-scope-tabs';
+      for (const [scopeKey, label] of [['module', 'Module'], ['hierarchy', 'Full Hierarchy']]) {
+        const b = document.createElement('button');
+        b.className = 'stats-scope-btn' + (statsScope === scopeKey ? ' active' : '');
+        b.textContent = label;
+        b.addEventListener('click', () => {
+          statsScope = scopeKey;
+          updateStatsUI();
+        });
+        tabs.appendChild(b);
+      }
+      metaRow.appendChild(tabs);
+    }
+    statsBody.appendChild(metaRow);
+
+    const active = (statsScope === 'hierarchy' && st.hierarchy) ? st.hierarchy : st.module;
+    statsBody.appendChild(buildMetricGrid(active, true));
+
+    if (active.byType && active.byType.length > 0) {
+      const sec = document.createElement('div');
+      const title = document.createElement('div');
+      title.className = 'stats-section-title';
+      title.textContent = 'Cell Breakdown';
+      sec.appendChild(title);
+      sec.appendChild(buildCellTable(active.byType));
+      statsBody.appendChild(sec);
+    }
+
+    // On-demand gate-level estimation section (for synthesizable RTL views)
+    if (!currentGraph.isTestbench && st.level === 'rtl') {
+      const gateBox = document.createElement('div');
+      gateBox.className = 'stats-gate-box';
+
+      const gateTitle = document.createElement('div');
+      gateTitle.className = 'stats-section-title';
+      gateTitle.textContent = 'Gate-Level Estimate (techmap + abc)';
+      gateBox.appendChild(gateTitle);
+
+      const gs = currentGraph.gateStats;
+      if (gs && (gs.hierarchy || gs.module)) {
+        const gSummary = gs.hierarchy || gs.module;
+        const gMeta = document.createElement('div');
+        gMeta.className = 'stats-hint';
+        const dur = gs.durationMs ? ` in ${(gs.durationMs / 1000).toFixed(2)}s` : '';
+        gMeta.textContent = `Flattened & mapped to primitive gates (${formatStatSource(gs.source)}${dur}).`;
+        gateBox.appendChild(gMeta);
+        gateBox.appendChild(buildMetricGrid(gSummary, false));
+        if (gSummary.byType && gSummary.byType.length > 0) {
+          gateBox.appendChild(buildCellTable(gSummary.byType));
+        }
+      } else {
+        const hint = document.createElement('div');
+        hint.className = 'stats-hint';
+        hint.textContent = 'Flatten the hierarchy and map RTL operators to primitive gates (AND, OR, XOR, MUX, DFF) for an accurate gate count.';
+        gateBox.appendChild(hint);
+
+        const estBtn = document.createElement('button');
+        estBtn.className = 'primary-btn';
+        estBtn.disabled = gateStatsLoading;
+        estBtn.textContent = gateStatsLoading ? 'Synthesizing gates…' : 'Estimate Gate Count';
+        estBtn.addEventListener('click', () => {
+          gateStatsLoading = true;
+          gateStatsError = '';
+          renderStatsDrawer();
+          vscode.postMessage({ type: 'estimateGateStats' });
+        });
+        gateBox.appendChild(estBtn);
+
+        if (gateStatsError) {
+          const errEl = document.createElement('div');
+          errEl.className = 'stats-error';
+          errEl.textContent = gateStatsError;
+          gateBox.appendChild(errEl);
+        }
+      }
+
+      statsBody.appendChild(gateBox);
+    }
+  }
+
+  function updateStatsUI() {
+    updateStatsButton();
+    renderStatsDrawer();
   }
 
   /**
@@ -883,6 +1098,24 @@
     hideClkRst = !hideClkRst;
     applyClkRstFilter();
   });
+
+  if (btnStats) {
+    btnStats.addEventListener('click', () => {
+      statsDrawerOpen = !statsDrawerOpen;
+      updateStatsUI();
+    });
+  }
+  if (btnCloseStats) {
+    btnCloseStats.addEventListener('click', () => {
+      statsDrawerOpen = false;
+      updateStatsUI();
+    });
+  }
+  if (statsDrawer) {
+    ['mousedown', 'wheel', 'click'].forEach((evName) => {
+      statsDrawer.addEventListener(evName, (e) => e.stopPropagation());
+    });
+  }
 
   document.getElementById('btnFit').addEventListener('click', fitToView);
   document.getElementById('btnZoomIn').addEventListener('click', () => {
@@ -1008,6 +1241,17 @@
       renderGraph(msg.graph, msg.breadcrumbs);
     } else if (msg.type === 'focusElement') {
       selectElement(msg.kind, msg.id, { notifyExtension: false, panTo: true, pulse: true });
+    } else if (msg.type === 'gateStatsResult') {
+      gateStatsLoading = false;
+      gateStatsError = '';
+      if (currentGraph && (!msg.moduleName || msg.moduleName === currentGraph.moduleName)) {
+        currentGraph.gateStats = msg.stats;
+      }
+      updateStatsUI();
+    } else if (msg.type === 'gateStatsError') {
+      gateStatsLoading = false;
+      gateStatsError = msg.message || 'Gate-level synthesis failed.';
+      renderStatsDrawer();
     }
   });
 })();

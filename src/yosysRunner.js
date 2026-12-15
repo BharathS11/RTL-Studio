@@ -528,8 +528,157 @@ function computeDotLandscapeLayout(graph, yosysPath, dotPath) {
 }
 
 /**
+ * Classify a Yosys cell type (RTL-level `$...` or gate-level `$_..._`) into a
+ * human-readable statistics bucket.
+ */
+function classifyStatCategory(cellType) {
+  const t = String(cellType || '');
+  if (!t.startsWith('$')) return 'submodules';
+  const u = t.toUpperCase();
+  if (/^\$_?(A|S)?DFF|^\$_?DLATCH|^\$_?SDFF|^\$_?ADFF|^\$_?SR_|^\$FF$/.test(u)) return 'flipFlops';
+  if (/^\$_?(P|B|BW|N)?MUX/.test(u)) return 'muxes';
+  if (/^\$MEM/.test(u)) return 'memories';
+  if (/^\$_?(AND|OR|NAND|NOR|XOR|XNOR|NOT|BUF|POS|AOI|OAI|LOGIC_|REDUCE_)/.test(u)) return 'logic';
+  if (/^\$(ADD|SUB|MUL|DIV|MOD|SHL|SHR|SSHR|SHIFT|EQ|NE|LT|LE|GT|GE|NEG|ALU|LCU|FA|MACC|POW)/.test(u)) return 'arith';
+  return 'other';
+}
+
+/**
+ * Normalize a single Yosys `stat -json` module or design block into grouped counts.
+ */
+function summarizeStatEntry(entry) {
+  const e = entry && typeof entry === 'object' ? entry : {};
+  const rawByType = e.num_cells_by_type && typeof e.num_cells_by_type === 'object' ? e.num_cells_by_type : {};
+  const counts = {
+    totalCells: Number(e.num_cells) || 0,
+    flipFlops: 0,
+    muxes: 0,
+    logic: 0,
+    arith: 0,
+    memories: Number(e.num_memories) || 0,
+    memoryBits: Number(e.num_memory_bits) || 0,
+    submodules: 0,
+    other: 0,
+    wires: Number(e.num_wires) || 0,
+    wireBits: Number(e.num_wire_bits) || 0,
+    processes: Number(e.num_processes) || 0,
+    byType: []
+  };
+  let summedCells = 0;
+  for (const [type, rawCount] of Object.entries(rawByType)) {
+    const count = Number(rawCount) || 0;
+    if (count <= 0) continue;
+    summedCells += count;
+    const category = classifyStatCategory(type);
+    if (category === 'memories') {
+      counts.memories = Math.max(counts.memories, count);
+    } else if (typeof counts[category] === 'number') {
+      counts[category] += count;
+    } else {
+      counts.other += count;
+    }
+    counts.byType.push({ type, count, category });
+  }
+  if (!counts.totalCells && summedCells > 0) counts.totalCells = summedCells;
+  counts.byType.sort((a, b) => b.count - a.count || a.type.localeCompare(b.type));
+  return counts;
+}
+
+/**
+ * Parse the JSON emitted by Yosys `stat -json` into per-module and full-hierarchy summaries.
+ */
+function parseYosysStatJson(statJson, topName, sourceLabel = 'yosys', level = 'rtl') {
+  if (!statJson || typeof statJson !== 'object') return null;
+  const mods = statJson.modules && typeof statJson.modules === 'object' ? statJson.modules : {};
+  const stripSlash = (k) => String(k || '').replace(/^\\/, '');
+  const modEntries = Object.entries(mods).map(([k, v]) => ({ key: k, clean: stripSlash(k), val: v }));
+  let matched = modEntries.find(m => m.clean === topName);
+  if (!matched && topName) {
+    const low = String(topName).toLowerCase();
+    matched = modEntries.find(m => m.clean.toLowerCase() === low);
+  }
+  if (!matched && modEntries.length === 1) {
+    matched = modEntries[0];
+  }
+  const modSummary = matched ? summarizeStatEntry(matched.val) : null;
+  const designSummary = statJson.design ? summarizeStatEntry(statJson.design) : null;
+  if (!modSummary && !designSummary) return null;
+  return {
+    source: sourceLabel,
+    level,
+    moduleName: (matched && matched.clean) || topName || '',
+    module: modSummary || designSummary,
+    hierarchy: designSummary
+  };
+}
+
+/**
+ * Fallback structural statistics for non-synthesized graphs (e.g. testbench views or
+ * when Yosys `stat -json` output is unavailable).
+ */
+function computeFallbackStats(graph, sourceLabel = 'structural') {
+  const blocks = (graph && Array.isArray(graph.blocks)) ? graph.blocks : [];
+  const nets = (graph && Array.isArray(graph.nets)) ? graph.nets : [];
+  const byTypeMap = new Map();
+  let flipFlops = 0;
+  let muxes = 0;
+  let logic = 0;
+  let arith = 0;
+  let submodules = 0;
+  let other = 0;
+  let totalCells = 0;
+
+  for (const b of blocks) {
+    if (b.symbolKind === 'vcc' || b.symbolKind === 'gnd' || b.symbolKind === 'const') continue;
+    totalCells += 1;
+    const type = b.type || b.symbolKind || 'block';
+    const cat = b.isSubmodule ? 'submodules' : classifyStatCategory(type);
+    if (cat === 'flipFlops') flipFlops += 1;
+    else if (cat === 'muxes') muxes += 1;
+    else if (cat === 'logic') logic += 1;
+    else if (cat === 'arith') arith += 1;
+    else if (cat === 'submodules') submodules += 1;
+    else other += 1;
+    byTypeMap.set(type, (byTypeMap.get(type) || 0) + 1);
+  }
+
+  let wireBits = 0;
+  for (const n of nets) {
+    if (!n.isConst) wireBits += Number(n.width) || 1;
+  }
+
+  const byType = Array.from(byTypeMap.entries())
+    .map(([type, count]) => ({ type, count, category: classifyStatCategory(type) }))
+    .sort((a, b) => b.count - a.count || a.type.localeCompare(b.type));
+
+  const summary = {
+    totalCells,
+    flipFlops,
+    muxes,
+    logic,
+    arith,
+    memories: 0,
+    memoryBits: 0,
+    submodules,
+    other,
+    wires: nets.filter(n => !n.isConst).length,
+    wireBits,
+    processes: blocks.filter(b => b.symbolKind === 'tb_block').length,
+    byType
+  };
+
+  return {
+    source: sourceLabel,
+    level: 'structural',
+    moduleName: (graph && graph.moduleName) || '',
+    module: summary,
+    hierarchy: null
+  };
+}
+
+/**
  * Elaborate `topModule` using Yosys `read_slang` (SV/Verilog) or `yosys -m ghdl` (VHDL)
- * and build a clean graph model with blocks, ports, nets, landscape layout, and source metadata.
+ * and build a clean graph model with blocks, ports, nets, landscape layout, stats, and source metadata.
  */
 function elaborateModule({ yosysPath, targetFile, topModule, logger, toolchain, languageStandards, toolArgs }) {
   const tc = toolchain && typeof toolchain === 'object' ? toolchain : {};
@@ -541,10 +690,9 @@ function elaborateModule({ yosysPath, targetFile, topModule, logger, toolchain, 
     const vhdlMode = isVhdlFile(targetFile);
     const { files, projectRoot } = collectProjectFiles(targetFile);
     const modName = topModule || extractModuleName(targetFile);
-    const tmpJson = path.join(
-      os.tmpdir(),
-      `rtl_schem_${process.pid}_${Date.now()}_${Math.random().toString(36).slice(2)}.json`
-    );
+    const randTag = `${process.pid}_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+    const tmpJson = path.join(os.tmpdir(), `rtl_schem_${randTag}.json`);
+    const tmpStatJson = path.join(os.tmpdir(), `rtl_stat_${randTag}.json`);
 
     const fileArgs = files.map(yosysQuote).join(' ');
     const execOpts = {
@@ -569,6 +717,7 @@ function elaborateModule({ yosysPath, targetFile, topModule, logger, toolchain, 
           `hierarchy -check`,
           `proc`,
           `opt_clean`,
+          `tee -q -o ${yosysQuote(tmpStatJson)} stat -json`,
           `write_json ${yosysQuote(tmpJson)}`
         ].join('; ');
         if (logger) logger.cmd(yosysPath, ['-m', 'ghdl', ...yosysExtra, '-p', `"${yosysScript}"`], projectRoot);
@@ -581,6 +730,7 @@ function elaborateModule({ yosysPath, targetFile, topModule, logger, toolchain, 
           `hierarchy -top ${yosysQuote(modName)}`,
           `proc`,
           `opt_clean`,
+          `tee -q -o ${yosysQuote(tmpStatJson)} stat -json`,
           `blackbox ${yosysQuote(modName)} %n`,
           `write_json ${yosysQuote(tmpJson)}`
         ].join('; ');
@@ -603,6 +753,7 @@ function elaborateModule({ yosysPath, targetFile, topModule, logger, toolchain, 
             `hierarchy -check -top ${yosysQuote(modName)}`,
             `proc`,
             `opt_clean`,
+            `tee -q -o ${yosysQuote(tmpStatJson)} stat -json`,
             `blackbox ${yosysQuote(modName)} %n`,
             `write_json ${yosysQuote(tmpJson)}`
           ].join('; ');
@@ -615,6 +766,7 @@ function elaborateModule({ yosysPath, targetFile, topModule, logger, toolchain, 
       const { err, stdout, stderr } = result;
       if (err) {
         try { fs.unlinkSync(tmpJson); } catch (_) {}
+        try { fs.unlinkSync(tmpStatJson); } catch (_) {}
         if (vhdlMode) {
           if (logger) logger.info(`Yosys+GHDL synthesis skipped for ${modName}; falling back to VHDL structural/testbench schematic…`);
           try {
@@ -625,6 +777,7 @@ function elaborateModule({ yosysPath, targetFile, topModule, logger, toolchain, 
               projectRoot
             });
             tbGraph.layout = await computeDotLandscapeLayout(tbGraph, yosysPath, tc.dot);
+            tbGraph.stats = computeFallbackStats(tbGraph, 'vhdl-structural');
             if (logger) logger.info(`Elaborated VHDL testbench ${modName} in ${Date.now() - t0}ms (${tbGraph.blocks.length} blocks, ${tbGraph.nets.length} nets)`);
             return resolve(tbGraph);
           } catch (tbErr) {
@@ -650,6 +803,7 @@ function elaborateModule({ yosysPath, targetFile, topModule, logger, toolchain, 
             toolArgs
           });
           tbGraph.layout = await computeDotLandscapeLayout(tbGraph, yosysPath, tc.dot);
+          tbGraph.stats = computeFallbackStats(tbGraph, 'slang-ast');
           if (logger) logger.info(`Elaborated testbench ${modName} in ${Date.now() - t0}ms (${tbGraph.blocks.length} blocks, ${tbGraph.nets.length} nets)`);
           return resolve(tbGraph);
         } catch (tbErr) {
@@ -662,23 +816,137 @@ function elaborateModule({ yosysPath, targetFile, topModule, logger, toolchain, 
       }
 
       let rawJson;
+      let rawStatJson = null;
       try {
         rawJson = JSON.parse(fs.readFileSync(tmpJson, 'utf8'));
+        if (fs.existsSync(tmpStatJson)) {
+          try {
+            rawStatJson = JSON.parse(fs.readFileSync(tmpStatJson, 'utf8'));
+          } catch (_) {}
+        }
       } catch (readErr) {
         if (logger) logger.error(`Failed to read Yosys JSON: ${readErr.message}`);
         return reject(new Error(`Failed to read Yosys JSON: ${readErr.message}`));
       } finally {
         try { fs.unlinkSync(tmpJson); } catch (_) {}
+        try { fs.unlinkSync(tmpStatJson); } catch (_) {}
       }
 
       try {
         const graph = buildGraphModel(rawJson, modName, projectRoot, files, vhdlMode);
         graph.layout = await computeDotLandscapeLayout(graph, yosysPath, tc.dot);
+        const sourceLabel = vhdlMode ? 'yosys+ghdl' : 'yosys';
+        graph.stats = parseYosysStatJson(rawStatJson, graph.moduleName, sourceLabel, 'rtl')
+          || computeFallbackStats(graph, sourceLabel);
         if (logger) logger.info(`Elaborated RTL ${graph.moduleName} in ${Date.now() - t0}ms (${graph.blocks.length} blocks, ${graph.nets.length} nets)`);
         resolve(graph);
       } catch (buildErr) {
         if (logger) logger.error(`Graph build error for ${modName}: ${buildErr.message}`);
         reject(buildErr);
+      }
+    })();
+  });
+}
+
+/**
+ * Run an on-demand gate-level technology mapping pass (`techmap` + `abc`) via Yosys
+ * (with `-m ghdl` for VHDL) to estimate bit-level / 2-input gate counts without
+ * bloating the interactive RTL schematic.
+ */
+function estimateGateStats({ yosysPath, targetFile, topModule, logger, languageStandards, toolArgs }) {
+  const yosysExtra = getCompileArgs('yosys', toolArgs);
+  const ghdlExtraStr = formatYosysScriptArgs(getCompileArgs('ghdl', toolArgs));
+  const slangExtraStr = formatYosysScriptArgs(getCompileArgs('slang', toolArgs));
+  return new Promise((resolve, reject) => {
+    const t0 = Date.now();
+    const vhdlMode = isVhdlFile(targetFile);
+    const { files, projectRoot } = collectProjectFiles(targetFile);
+    const modName = topModule || extractModuleName(targetFile);
+    const tmpStatJson = path.join(
+      os.tmpdir(),
+      `rtl_gatestat_${process.pid}_${Date.now()}_${Math.random().toString(36).slice(2)}.json`
+    );
+    const fileArgs = files.map(yosysQuote).join(' ');
+    const execOpts = {
+      cwd: projectRoot,
+      maxBuffer: 64 * 1024 * 1024,
+      env: buildSuiteEnv(yosysPath)
+    };
+
+    const runYosys = (args) => new Promise((res) => {
+      execFile(yosysPath, args, execOpts, (err, stdout, stderr) => res({ err, stdout, stderr }));
+    });
+
+    const buildGatePasses = (useAbc) => [
+      `proc`,
+      `flatten`,
+      `opt`,
+      `techmap`,
+      `opt`,
+      ...(useAbc ? [`abc -g AND,OR,XOR,MUX`, `opt_clean`] : [`opt_clean`]),
+      `tee -q -o ${yosysQuote(tmpStatJson)} stat -json`
+    ];
+
+    (async () => {
+      const executeFrontEnd = async (useAbc) => {
+        const passes = buildGatePasses(useAbc);
+        if (vhdlMode) {
+          const vhdlStd = ghdlStdFlag(languageStandards);
+          const ghdlExtraPart = ghdlExtraStr ? ` ${ghdlExtraStr}` : '';
+          const script = [
+            `ghdl ${vhdlStd} -fsynopsys --no-formal${ghdlExtraPart} ${fileArgs} -e ${yosysQuote(modName)}`,
+            `hierarchy -check`,
+            ...passes
+          ].join('; ');
+          if (logger) logger.cmd(yosysPath, ['-m', 'ghdl', ...yosysExtra, '-p', `"${script}"`], projectRoot);
+          return runYosys(['-m', 'ghdl', ...yosysExtra, '-p', script]);
+        }
+
+        const slangStd = slangStdValue(files, languageStandards);
+        const slangExtraPart = slangExtraStr ? ` ${slangExtraStr}` : '';
+        const slangScript = [
+          `read_slang --std ${slangStd} --keep-hierarchy --allow-toplevel-iface-ports --ignore-timing --ignore-initial --ignore-assertions${slangExtraPart} --top ${yosysQuote(modName)} ${fileArgs}`,
+          `hierarchy -top ${yosysQuote(modName)}`,
+          ...passes
+        ].join('; ');
+        if (logger) logger.cmd(yosysPath, [...yosysExtra, '-p', `"${slangScript}"`], projectRoot);
+        let res = await runYosys([...yosysExtra, '-p', slangScript]);
+        if (res.err && /No such command:\s*read_slang/i.test((res.stderr || '') + (res.stdout || ''))) {
+          res = await runYosys(['-m', 'slang', ...yosysExtra, '-p', slangScript]);
+        }
+        if (res.err && /No such command:\s*read_slang|Can't load module/i.test((res.stderr || '') + (res.stdout || ''))) {
+          const readCmd = hasSystemVerilogFiles(files) ? 'read_verilog -sv' : 'read_verilog';
+          const vScript = [
+            `${readCmd} ${fileArgs}`,
+            `hierarchy -check -top ${yosysQuote(modName)}`,
+            ...passes
+          ].join('; ');
+          res = await runYosys([...yosysExtra, '-p', vScript]);
+        }
+        return res;
+      };
+
+      try {
+        let res = await executeFrontEnd(true);
+        if (res.err) {
+          try { fs.unlinkSync(tmpStatJson); } catch (_) {}
+          res = await executeFrontEnd(false);
+        }
+        if (res.err || !fs.existsSync(tmpStatJson)) {
+          const msg = (res.stderr || res.stdout || (res.err && res.err.message) || 'Gate-level synthesis failed').trim();
+          return reject(new Error(msg.slice(-1200)));
+        }
+        const statJson = JSON.parse(fs.readFileSync(tmpStatJson, 'utf8'));
+        const sourceLabel = vhdlMode ? 'yosys+ghdl-gate' : 'yosys-gate';
+        const parsed = parseYosysStatJson(statJson, modName, sourceLabel, 'gate');
+        if (!parsed) return reject(new Error('Yosys stat -json returned no module statistics.'));
+        parsed.durationMs = Date.now() - t0;
+        if (logger) logger.info(`Estimated gate-level stats for ${modName} in ${parsed.durationMs}ms (${parsed.module.totalCells} gate cells)`);
+        resolve(parsed);
+      } catch (e) {
+        reject(e);
+      } finally {
+        try { fs.unlinkSync(tmpStatJson); } catch (_) {}
       }
     })();
   });
@@ -1036,8 +1304,13 @@ module.exports = {
   collectProjectFiles,
   parseSrcAttr,
   classifyCellSymbol,
+  classifyStatCategory,
+  summarizeStatEntry,
+  parseYosysStatJson,
+  computeFallbackStats,
   findVhdlEntityDefSrc,
   vhdlEntityNameFromModule,
   findInstantiatedDut,
-  elaborateModule
+  elaborateModule,
+  estimateGateStats
 };

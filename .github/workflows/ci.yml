@@ -29,7 +29,7 @@ jobs:
           python-version: '3.11'
 
       - name: Run unit tests
-        run: node --test test/toolArgs.test.js test/projectSetup.test.js test/standardsAndToolchain.test.js
+        run: node --test test/toolPaths.test.js test/toolArgs.test.js test/projectSetup.test.js test/standardsAndToolchain.test.js test/schematicStats.test.js
 
       - name: Verify VSIX packaging
         run: python3 build_vsix.py
