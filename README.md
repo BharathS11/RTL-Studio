@@ -141,3 +141,11 @@ never set are left out rather than written back as empty strings.
 2. Watch the bottom status bar (**RTLStudio**) — indexing completes asynchronously in the background so menus and navigation are available immediately.
 3. Click the **circuit-board icon** in the editor title bar (or click **Open Schematic** above any module) to launch the interactive block diagram.
 4. Right-click any signal, block, or instantiation in your HDL editor and choose **RTLStudio: View in Block Diagram** to cross-probe directly into the diagram.
+
+---
+
+## Contributing
+
+Contributions are welcome! Please read **[CONTRIBUTING.md](CONTRIBUTING.md)** for the full workflow (creating an issue, branching from `main` as `feature/contrib_issue<number>`, testing, and submitting for review). You can reach out anytime at **[rtlstudio@2silicon.ai](mailto:rtlstudio@2silicon.ai)**.
+
+If you find RTLStudio useful, please leave a **Star** on [GitHub](https://github.com/fpga2K/RTL-Studio) to help other hardware engineers discover it.
