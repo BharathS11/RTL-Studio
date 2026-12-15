@@ -690,7 +690,11 @@ function elaborateTestbenchWithSlang({ yosysPath, targetFile, topModule, files, 
     execFile(
       slangPath,
       args,
-      { cwd: projectRoot, maxBuffer: 64 * 1024 * 1024 },
+      {
+        cwd: projectRoot,
+        maxBuffer: 64 * 1024 * 1024,
+        env: toolPaths.buildToolEnv({ binDir: toolPaths.binDirOf(yosysPath) })
+      },
       (err, stdout, stderr) => {
         if (err && !fs.existsSync(tmpAst)) {
           const msg = (stderr || stdout || err.message || '').trim();

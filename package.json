@@ -2,7 +2,7 @@
   "name": "rtl-studio",
   "displayName": "RTLStudio",
   "description": "VHDL-2019, Verilog-2005, and SystemVerilog-2023 syntax highlighting, code navigation, real-time slang/ghdl linting, design hierarchy, and interactive RTL/testbench diagrams.",
-  "version": "0.8.25",
+  "version": "0.8.28",
   "publisher": "2siliconai",
   "repository": {
     "type": "git",
@@ -474,13 +474,13 @@
           "type": "string",
           "default": "",
           "scope": "application",
-          "description": "Path to the `ghdl` binary used for VHDL linting and VHDL diagrams. Leave empty to auto-detect next to yosys, in a standard OSS CAD Suite install, or on PATH."
+          "description": "Path to the `ghdl` binary used for VHDL linting and VHDL diagrams. Leave empty to auto-detect next to yosys, in a standard install location, or on PATH. Install a pinned release with the RTLStudio: Install GHDL command."
         },
         "rtlStudio.dotPath": {
           "type": "string",
           "default": "",
           "scope": "application",
-          "description": "Path to the Graphviz `dot` binary used for diagram layout. Leave empty to auto-detect next to yosys, in a standard OSS CAD Suite install, or on PATH."
+          "description": "Path to the Graphviz `dot` binary used for diagram layout. Leave empty to auto-detect next to yosys, in a standard install location, or on PATH. Install a pinned release with the RTLStudio: Install Graphviz dot command."
         },
         "rtlStudio.enableLinting": {
           "type": "boolean",

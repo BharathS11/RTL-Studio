@@ -76,6 +76,17 @@ class HdlDiagnosticsManager {
     return { bin, isExplicitPath: toolPaths.isExplicitPath(bin) };
   }
 
+  /**
+   * Environment for a lint child process: puts the OSS CAD Suite `bin`/`lib`
+   * on PATH (and Qt/GTK plugin locations) so suite binaries resolve their
+   * DLLs, matching the suite's bundled environment script.
+   */
+  _envForTool(toolName) {
+    const cfg = vscode.workspace.getConfiguration('rtlStudio');
+    const bin = toolPaths.resolveToolPath(toolName, cfg.get(`${toolName}Path`, ''), this.getYosysPath());
+    return toolPaths.buildToolEnv({ binDir: toolPaths.binDirOf(bin) });
+  }
+
   _lintSv(filePath) {
     const { bin: slangPath, isExplicitPath } = this._resolveTool('slang');
     if (isExplicitPath && !fs.existsSync(slangPath)) return;
@@ -99,7 +110,7 @@ class HdlDiagnosticsManager {
     execFile(
       slangPath,
       args,
-      { cwd: projectRoot, maxBuffer: 16 * 1024 * 1024 },
+      { cwd: projectRoot, maxBuffer: 16 * 1024 * 1024, env: this._envForTool('slang') },
       (_err, stdout, stderr) => {
         try {
           const output = `${stderr || ''}\n${stdout || ''}`;
@@ -172,7 +183,7 @@ class HdlDiagnosticsManager {
     execFile(
       ghdlPath,
       args,
-      { cwd: projectRoot, maxBuffer: 8 * 1024 * 1024 },
+      { cwd: projectRoot, maxBuffer: 8 * 1024 * 1024, env: this._envForTool('ghdl') },
       (_err, stdout, stderr) => {
         try {
           const output = `${stderr || ''}\n${stdout || ''}`;

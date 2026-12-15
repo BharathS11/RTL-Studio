@@ -8,7 +8,7 @@
 
 ### Prerequisites
 - **Visual Studio Code** `>= 1.80.0` (with the `code` CLI in your `PATH`)
-- **OSS CAD Suite** (`yosys` with `read_slang`, `slang`, `dot` / Graphviz, and `ghdl`) — can be installed automatically by RTL Studio
+- **OSS CAD Suite** (`yosys` with `read_slang` and `slang`) — installed automatically by RTL Studio; the latest suite no longer bundles `ghdl` and `dot` (Graphviz), which are installed separately
 - **VaporView** (`lramseyer.vaporview`) — VS Code extension required to view `.fst`, `.vcd`, and `.ghw` waveforms
 
 ### Installing from GitHub
@@ -37,25 +37,52 @@ When you reload VS Code and open a workspace, RTLStudio automatically checks whe
 4. Standard locations (`~/Documents/oss-cad-suite`, `/opt/oss-cad-suite`, `/usr/local/oss-cad-suite`)
 
 If OSS CAD Suite is not found, RTLStudio prompts you with three options:
-- **Install Dependencies** — opens a folder picker defaulting to your home directory (`/home/<username>` on Linux, `/Users/<username>` on macOS, `%USERPROFILE%` on Windows), downloads the latest [YosysHQ/oss-cad-suite-build](https://github.com/YosysHQ/oss-cad-suite-build/releases) into `<selected-dir>/oss-cad-suite`, clears macOS quarantine attributes automatically, and configures `rtlStudio.yosysPath`.
+- **Install Dependencies** — opens a folder picker defaulting to your home directory (`/home/<username>` on Linux, `/Users/<username>` on macOS, `%USERPROFILE%` on Windows), then runs the bundled installers **in order** — OSS CAD Suite (`scripts/install-deps.*`), GHDL (`scripts/install-ghdl.*`), and Graphviz (`scripts/install-dot.*`). Before each step, RTLStudio checks whether that tool is already installed; if it is, you are asked whether to **Reinstall** it or **Skip** it. Each tool path is recorded automatically in the corresponding Global Setting (`rtlStudio.yosysPath`, `rtlStudio.ghdlPath`, `rtlStudio.dotPath`).
 - **Locate Existing...** — lets you select an existing `oss-cad-suite` directory, its `bin/` folder, or the `yosys` binary directly.
 - **Later** — dismisses the startup prompt (you can re-run setup anytime via **Install / Locate Toolchain** in the sidebar).
 
+The orchestrated installation flow is also available directly from the sidebar via the **Install / Locate Toolchain** button, which invokes the same sequential installer.
+
 ### Terminal Installer Scripts (Optional)
-You can also install OSS CAD Suite directly from a terminal:
+You can also install the toolchain directly from a terminal:
+
+**Full orchestrated installation (recommended):**
 ```bash
-# macOS / Linux (defaults to $HOME/oss-cad-suite)
+# macOS / Linux — installs to ~/oss-cad-suite, ~/ghdl, ~/graphviz by default
 bash scripts/install-deps.sh --with-vaporview
+bash scripts/install-ghdl.sh
+bash scripts/install-dot.sh
 ```
+
 ```powershell
-# Windows PowerShell (defaults to %USERPROFILE%\oss-cad-suite)
+# Windows PowerShell — installs to %USERPROFILE%\oss-cad-suite, %USERPROFILE%\ghdl, %USERPROFILE%\graphviz
 powershell -ExecutionPolicy Bypass -File scripts\install-deps.ps1 -WithVaporView
+powershell -ExecutionPolicy Bypass -File scripts\install-ghdl.ps1
+powershell -ExecutionPolicy Bypass -File scripts\install-dot.ps1
 ```
+
+The OSS CAD Suite installer (`install-deps.ps1` / `install-deps.sh`) downloads the latest YosysHQ release and configures `rtlStudio.yosysPath` and `rtlStudio.slangPath`. The GHDL and Graphviz installers use **pinned versions** (GHDL 6.1.0, Graphviz 16.1.2) but can be overridden to test candidate releases before users download them:
+
+```bash
+# macOS / Linux — override the pinned versions
+bash scripts/install-ghdl.sh --ghdl-version 6.1.0
+bash scripts/install-dot.sh --graphviz-version 16.1.2
+```
+
+```powershell
+# Windows PowerShell — override the pinned versions
+powershell -ExecutionPolicy Bypass -File scripts\install-ghdl.ps1 -GhdlVersion 6.1.0
+powershell -ExecutionPolicy Bypass -File scripts\install-dot.ps1 -GraphvizVersion 16.1.2
+```
+
+Each installer prints the discovered binary location (`RTL_STUDIO_GHDL_PATH=` / `RTL_STUDIO_DOT_PATH=`) which RTLStudio records in the corresponding Global Setting.
 
 ### Verifying Your Setup
 1. Click the **RTL Studio** icon in the Activity Bar (or click the **gear icon** in the top-right title bar of any HDL editor).
 2. Expand **Extension Settings & Configuration** at the bottom of the sidebar.
 3. Click **Verify Setup**. Confirm that `yosys`, `slang`, `dot (Graphviz)`, `ghdl`, and **VaporView (waveforms)** all report green checkmarks (`✓`).
+
+> **Note:** On Windows, the `yosys -m ghdl` check is reported as an informational (amber) status, not a failure. The Yosys GHDL plugin is only shipped by the OSS CAD Suite for `linux-x64` and `darwin-arm64`; on Windows, VHDL schematics use RTLStudio's structural elaboration fallback.
 
 ---
 

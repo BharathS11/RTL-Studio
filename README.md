@@ -41,13 +41,17 @@ RTL Studio relies on open-source HDL tools from the **YosysHQ OSS CAD Suite** fo
 | **OSS CAD Suite** | `2026-12-08` (`darwin-arm64`) | Bundled HDL synthesis, AST, layout, and linting toolchain below |
 | — `yosys` (with `read_slang` & `-m ghdl`) | `0.71+218` | Synthesizable SystemVerilog/Verilog (`read_slang`) and VHDL (`-m ghdl`) RTL elaboration |
 | — `slang` | `12.1.0` | Non-synthesizable SV/Verilog testbench AST schematics & project-wide linting |
-| — `dot` (Graphviz) | Bundled in OSS CAD Suite | Landscape (`rankdir=LR`) schematic graph layout |
-| — `ghdl` (VHDL prerequisite) | `7.0.0-dev` | Required for VHDL (`--std=08`) linting, testbench checks, and `yosys -m ghdl` VHDL schematics |
+| — `dot` (Graphviz) | Not bundled in the latest suite — install separately with `scripts/install-dot.{ps1,sh}` (pinned **16.1.2**) or from `PATH` | Landscape (`rankdir=LR`) schematic graph layout |
+| — `ghdl` (VHDL prerequisite) | Not bundled in the latest suite — install separately with `scripts/install-ghdl.{ps1,sh}` (pinned **6.1.0**) or from `PATH` | Required for VHDL (`--std=08`) linting, testbench checks, and `yosys -m ghdl` VHDL schematics |
 
-### Automated Dependency Installation (OSS CAD Suite & VaporView)
+> **Note:** The Yosys GHDL plugin (`ghdl.so`) is only shipped by the OSS CAD Suite for `linux-x64` and `darwin-arm64`. On Windows, `yosys -m ghdl` is unavailable, so VHDL schematics use RTLStudio's structural elaboration fallback. The **Verify Setup** check reports this as informational rather than an error.
+
+### Automated Dependency Installation (OSS CAD Suite, GHDL, Graphviz & VaporView)
 On first launch, RTLStudio checks whether `yosys` is already installed (configured path, `~/oss-cad-suite/bin/yosys`, `PATH`, or standard locations). If not found, it prompts you to either:
-- **Install Dependencies** — asks you to pick an installation folder (defaulting to your home directory, e.g., `/home/<username>` on Linux or `/Users/<username>` on macOS), runs the bundled installer (`scripts/install-deps.sh` or `scripts/install-deps.ps1`) to download the latest [YosysHQ/oss-cad-suite-build](https://github.com/YosysHQ/oss-cad-suite-build/releases) into `<selected-dir>/oss-cad-suite`, and sets `rtlStudio.yosysPath` automatically.
+- **Install Dependencies** — asks you to pick an installation folder (defaulting to your home directory, e.g., `/home/<username>` on Linux or `/Users/<username>` on macOS), then runs the bundled installers **in order** — OSS CAD Suite (`scripts/install-deps.*`), GHDL (`scripts/install-ghdl.*`), and Graphviz (`scripts/install-dot.*`) — and records each tool path automatically. Before each step, RTLStudio checks whether that tool is already installed; if it is, you are asked whether to **Reinstall** it or **Skip** it, so a working installation is never overwritten without your consent.
 - **Locate Existing...** — lets you select an existing `oss-cad-suite` folder or `yosys` binary on disk.
+
+The same orchestrated flow is available from the sidebar (**Install / Locate Toolchain**).
 
 You can also run the installer scripts directly from a terminal:
 ```bash
@@ -58,6 +62,36 @@ bash scripts/install-deps.sh --with-vaporview
 # Windows (PowerShell, installs to %USERPROFILE%\oss-cad-suite by default)
 powershell -ExecutionPolicy Bypass -File scripts\install-deps.ps1 -WithVaporView
 ```
+
+### Standalone GHDL & Graphviz Installers (Pinned Releases)
+The latest OSS CAD Suite no longer bundles `ghdl` and `dot`, so they are installed
+separately from **pinned** releases. Each installer has a version constant at the
+top of the script; override it to test a candidate release before it becomes the
+default all users download:
+
+```bash
+# macOS / Linux — installs to ~/ghdl and ~/graphviz by default
+bash scripts/install-ghdl.sh                    # pinned GHDL 6.1.0
+bash scripts/install-ghdl.sh --ghdl-version 6.1.0
+bash scripts/install-dot.sh                     # pinned Graphviz 16.1.2
+bash scripts/install-dot.sh --graphviz-version 16.1.2
+```
+```powershell
+# Windows — installs to %USERPROFILE%\ghdl and %USERPROFILE%\graphviz
+powershell -ExecutionPolicy Bypass -File scripts\install-ghdl.ps1
+powershell -ExecutionPolicy Bypass -File scripts\install-ghdl.ps1 -GhdlVersion 6.1.0
+powershell -ExecutionPolicy Bypass -File scripts\install-dot.ps1
+powershell -ExecutionPolicy Bypass -File scripts\install-dot.ps1 -GraphvizVersion 16.1.2
+```
+
+The installers print the installed binary location (`RTL_STUDIO_GHDL_PATH=` /
+`RTL_STUDIO_DOT_PATH=`) and RTLStudio records it in the `rtlStudio.ghdlPath` /
+`rtlStudio.dotPath` Global Settings. They are invoked automatically as part of
+the orchestrated **Install / Locate Toolchain** flow. On macOS/Linux, Graphviz is
+built from the pinned source tarball; if no build tooling is available the
+installer falls back to the system package manager (which does not honor the
+pinned version). macOS x86_64 has no official GHDL release asset and falls back
+to Homebrew.
 
 ### Installing VaporView (Waveform Viewer)
 Install via VS Code Extensions Marketplace (`lramseyer.vaporview`) or command line:

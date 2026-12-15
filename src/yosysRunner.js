@@ -405,7 +405,7 @@ function isClockOrResetNet(name) {
  * a true landscape left-to-right (rankdir=LR) layout with inputs on the left
  * and outputs on the right.
  */
-function buildGhdlEnv(yosysPath) {
+function buildSuiteEnv(yosysPath) {
   return toolPaths.buildToolEnv({ binDir: toolPaths.binDirOf(yosysPath) });
 }
 
@@ -489,7 +489,7 @@ function computeDotLandscapeLayout(graph, yosysPath, dotPath) {
     const child = execFile(
       dotBin,
       ['-Tjson0'],
-      { maxBuffer: 64 * 1024 * 1024 },
+      { maxBuffer: 64 * 1024 * 1024, env: buildSuiteEnv(yosysPath) },
       (err, stdout) => {
         if (err || !stdout) return resolve(null);
         try {
@@ -547,7 +547,11 @@ function elaborateModule({ yosysPath, targetFile, topModule, logger, toolchain, 
     );
 
     const fileArgs = files.map(yosysQuote).join(' ');
-    const execOpts = { cwd: projectRoot, maxBuffer: 64 * 1024 * 1024 };
+    const execOpts = {
+      cwd: projectRoot,
+      maxBuffer: 64 * 1024 * 1024,
+      env: buildSuiteEnv(yosysPath)
+    };
 
     const runYosys = (args, opts) => new Promise((res) => {
       execFile(yosysPath, args, opts, (err, stdout, stderr) => res({ err, stdout, stderr }));
@@ -567,7 +571,6 @@ function elaborateModule({ yosysPath, targetFile, topModule, logger, toolchain, 
           `opt_clean`,
           `write_json ${yosysQuote(tmpJson)}`
         ].join('; ');
-        execOpts.env = buildGhdlEnv(yosysPath);
         if (logger) logger.cmd(yosysPath, ['-m', 'ghdl', ...yosysExtra, '-p', `"${yosysScript}"`], projectRoot);
         result = await runYosys(['-m', 'ghdl', ...yosysExtra, '-p', yosysScript], execOpts);
       } else {
