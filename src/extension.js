@@ -5,6 +5,7 @@ const path = require('path');
 const fs = require('fs');
 const { execFile } = require('child_process');
 const { elaborateModule, estimateGateStats, extractModuleName, findInstantiatedDut, isVhdlFile, collectProjectFiles } = require('./yosysRunner');
+const { generateVhdlBlackboxStubs } = require('./vhdlStubGen');
 const { ArtifactCache, computeFilesHash } = require('./artifactCache');
 const { extractFsm, detectFsmVariables, computeFsmDotLayout } = require('./fsmExtractor');
 const { HdlProjectIndex, isHdlFile } = require('./hdlIndex');
@@ -84,6 +85,26 @@ function getToolchain() {
 
 function getYosysPath() {
   return getToolchain().yosys;
+}
+
+function getActiveProjectVhdlFiles(pm) {
+  if (!pm) return [];
+  const out = [];
+  const seen = new Set();
+  const addIfVhdl = (p) => {
+    if (!p || !isVhdlFile(p)) return;
+    const norm = path.resolve(p);
+    if (seen.has(norm) || !fs.existsSync(norm)) return;
+    seen.add(norm);
+    out.push(norm);
+  };
+  if (typeof pm.getResolvedLibraryFiles === 'function') {
+    for (const f of pm.getResolvedLibraryFiles()) addIfVhdl(f && f.absPath);
+  }
+  if (typeof pm.getProjectSourceFiles === 'function') {
+    for (const f of pm.getProjectSourceFiles()) addIfVhdl(f);
+  }
+  return out;
 }
 
 /**
@@ -766,11 +787,14 @@ async function loadAndRenderModule(context, targetFile, topModule, mode = 'push'
           const toolArgs = getToolArgs(activeProjectManager);
           const yosysPath = getYosysPath();
           const projFiles = collectProjectFiles(currentTargetFile).files;
+          const extraVhdlFiles = !isVhdlFile(currentTargetFile)
+            ? getActiveProjectVhdlFiles(activeProjectManager)
+            : [];
           const cache = getArtifactCache(context);
           const gateCacheKey = computeFilesHash({
             kind: 'gateStats',
             topModule: reqMod,
-            files: projFiles,
+            files: [...projFiles, ...extraVhdlFiles],
             extra: { targetFile: path.resolve(currentTargetFile), standards, toolArgs, yosysPath }
           });
           let gateStats = cache.get(gateCacheKey);
@@ -781,7 +805,8 @@ async function loadAndRenderModule(context, targetFile, topModule, mode = 'push'
               topModule: reqMod,
               logger: activeLogger,
               languageStandards: standards,
-              toolArgs
+              toolArgs,
+              extraVhdlFiles
             });
             cache.set(gateCacheKey, gateStats);
           } else if (activeLogger) {
@@ -817,11 +842,14 @@ async function loadAndRenderModule(context, targetFile, topModule, mode = 'push'
   const toolArgs = getToolArgs(activeProjectManager);
   const toolchain = getToolchain();
   const projFiles = collectProjectFiles(targetFile).files;
+  const extraVhdlFiles = !isVhdlFile(targetFile)
+    ? getActiveProjectVhdlFiles(activeProjectManager)
+    : [];
   const cache = getArtifactCache(context);
   const graphCacheKey = computeFilesHash({
     kind: 'schematicGraph',
     topModule: modName,
-    files: projFiles,
+    files: [...projFiles, ...extraVhdlFiles],
     extra: { targetFile: path.resolve(targetFile), standards, toolArgs, yosysPath: toolchain.yosys, dotPath: toolchain.dot }
   });
 
@@ -841,12 +869,13 @@ async function loadAndRenderModule(context, targetFile, topModule, mode = 'push'
         logger: activeLogger,
         toolchain,
         languageStandards: standards,
-        toolArgs
+        toolArgs,
+        extraVhdlFiles
       });
       graphCache.set(graphCacheKey, graph);
       cache.set(graphCacheKey, graph);
     } catch (err) {
-      const dut = findInstantiatedDut(targetFile);
+      const dut = findInstantiatedDut(targetFile, extraVhdlFiles);
       currentPanel.webview.postMessage({
         type: 'error',
         moduleName: modName,
@@ -952,6 +981,7 @@ function activate(context) {
   const diagManager = new HdlDiagnosticsManager(getYosysPath, {
     getLanguageStandards: (filePath) => projectManager.getEffectiveLanguageStandardsForFile(filePath),
     getToolArgs: () => getToolArgs(projectManager),
+    getProjectVhdlFiles: () => getActiveProjectVhdlFiles(projectManager),
     onStart: (msg) => setStatusBusy(msg),
     onEnd: () => setStatusReady(hdlIndex),
     logger
@@ -1562,47 +1592,60 @@ function activate(context) {
           const slangCompileExtra = getCompileArgs('slang', toolArgs);
           const verilatorCompileExtra = getCompileArgs('verilator', toolArgs);
           const verilatorSimExtra = getSimArgs('verilator', toolArgs);
+          const extraVhdlFiles = getActiveProjectVhdlFiles(projectManager);
+          const vhdlStubs = generateVhdlBlackboxStubs({
+            targetFile: node.file,
+            svFiles: allFiles,
+            extraVhdlFiles
+          });
+          try {
+            if (vhdlStubs.stubbedModules.length > 0) {
+              logger.info(`Generated VHDL blackbox stubs for ${vhdlStubs.stubbedModules.join(', ')}`);
+            }
+            const slangInputFiles = vhdlStubs.stubFile ? [...allFiles, vhdlStubs.stubFile] : allFiles;
+            const slangArgs = [
+              ...slangStdArgs(allFiles, standards),
+              '--timescale', '1ns/1ps',
+              '--allow-use-before-declare',
+              ...slangCompileExtra,
+              '--top', tbName,
+              ...slangInputFiles
+            ];
+            logger.cmd(toolchain.slang, slangArgs, runCwd);
+            const sRes = await runExec(toolchain.slang, slangArgs, runCwd, toolEnv);
+            if (sRes.text) logs.push(sRes.text);
+            if (sRes.err) failed = true;
 
-          const slangArgs = [
-            ...slangStdArgs(allFiles, standards),
-            '--timescale', '1ns/1ps',
-            '--allow-use-before-declare',
-            ...slangCompileExtra,
-            '--top', tbName,
-            ...allFiles
-          ];
-          logger.cmd(toolchain.slang, slangArgs, runCwd);
-          const sRes = await runExec(toolchain.slang, slangArgs, runCwd, toolEnv);
-          if (sRes.text) logs.push(sRes.text);
-          if (sRes.err) failed = true;
-
-          // If Verilator compile or simulation args are configured, compile with compile args
-          // and run the generated simulation binary with simulation args separately.
-          if (!failed && (verilatorCompileExtra.length > 0 || verilatorSimExtra.length > 0)) {
-            const verilatorBin = toolPaths.findOnPath('verilator') || 'verilator';
-            const outDir = path.join(runCwd, 'obj_dir');
-            const vCompileArgs = buildVerilatorCompileArgs({
-              topModule: tbName,
-              files: allFiles,
-              extraCompileArgs: verilatorCompileExtra,
-              outDir
-            });
-            setStatusBusy(`Compiling ${tbName} with Verilator…`);
-            logger.cmd(verilatorBin, vCompileArgs, runCwd);
-            const vcRes = await runExec(verilatorBin, vCompileArgs, runCwd, toolEnv);
-            if (vcRes.text) logs.push(vcRes.text);
-            if (vcRes.err) {
-              failed = true;
-            } else {
-              const simBin = path.join(outDir, `V${tbName}`);
-              if (fs.existsSync(simBin)) {
-                setStatusBusy(`Simulating ${tbName} with Verilator…`);
-                logger.cmd(simBin, verilatorSimExtra, runCwd);
-                const vsRes = await runExec(simBin, verilatorSimExtra, runCwd, toolEnv);
-                if (vsRes.text) logs.push(vsRes.text);
-                if (vsRes.err) failed = true;
+            // If Verilator compile or simulation args are configured, compile with compile args
+            // and run the generated simulation binary with simulation args separately.
+            if (!failed && (verilatorCompileExtra.length > 0 || verilatorSimExtra.length > 0)) {
+              const verilatorBin = toolPaths.findOnPath('verilator') || 'verilator';
+              const outDir = path.join(runCwd, 'obj_dir');
+              const vCompileArgs = buildVerilatorCompileArgs({
+                topModule: tbName,
+                files: allFiles,
+                extraCompileArgs: verilatorCompileExtra,
+                outDir
+              });
+              setStatusBusy(`Compiling ${tbName} with Verilator…`);
+              logger.cmd(verilatorBin, vCompileArgs, runCwd);
+              const vcRes = await runExec(verilatorBin, vCompileArgs, runCwd, toolEnv);
+              if (vcRes.text) logs.push(vcRes.text);
+              if (vcRes.err) {
+                failed = true;
+              } else {
+                const simBin = path.join(outDir, `V${tbName}`);
+                if (fs.existsSync(simBin)) {
+                  setStatusBusy(`Simulating ${tbName} with Verilator…`);
+                  logger.cmd(simBin, verilatorSimExtra, runCwd);
+                  const vsRes = await runExec(simBin, verilatorSimExtra, runCwd, toolEnv);
+                  if (vsRes.text) logs.push(vsRes.text);
+                  if (vsRes.err) failed = true;
+                }
               }
             }
+          } finally {
+            vhdlStubs.cleanup();
           }
         }
 

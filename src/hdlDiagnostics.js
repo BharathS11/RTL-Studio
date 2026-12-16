@@ -7,13 +7,15 @@ const vscode = require('vscode');
 const { collectProjectFiles } = require('./yosysRunner');
 const { isVhdlFile, isHdlFile } = require('./hdlIndex');
 const { computeFilesHash } = require('./artifactCache');
+const { generateVhdlBlackboxStubs } = require('./vhdlStubGen');
 const toolPaths = require('./toolPaths');
 const { ghdlStdFlag, slangStdArgs } = require('./languageStandards');
 const { getCompileArgs } = require('./toolArgs');
 
 /**
  * Real-time HDL diagnostics provider powered by OSS CAD Suite:
- *  - `slang` for SystemVerilog / Verilog (project-wide via filelist.f)
+ *  - `slang` for SystemVerilog / Verilog (project-wide via filelist.f, with
+ *    auto-generated Verilog blackbox stubs for any instantiated VHDL entities)
  *  - `ghdl -s --std=08` (or configured project VHDL standard) for VHDL
  *
  * Includes per-file debouncing, content-hash deduplication (skips redundant
@@ -25,6 +27,7 @@ class HdlDiagnosticsManager {
     this.getYosysPath = getYosysPath;
     this.getLanguageStandards = statusCallbacks.getLanguageStandards || (() => ({}));
     this.getToolArgs = statusCallbacks.getToolArgs || (() => ({}));
+    this.getProjectVhdlFiles = statusCallbacks.getProjectVhdlFiles || (() => []);
     this.onStart = statusCallbacks.onStart || (() => {});
     this.onEnd = statusCallbacks.onEnd || (() => {});
     this.logger = statusCallbacks.logger || null;
@@ -84,8 +87,13 @@ class HdlDiagnosticsManager {
 
   _cancelInFlight(scopeKey) {
     const prev = this.activeRuns.get(scopeKey);
-    if (prev && prev.child && !prev.child.killed) {
-      try { prev.child.kill(); } catch (_) {}
+    if (prev) {
+      if (prev.child && !prev.child.killed) {
+        try { prev.child.kill(); } catch (_) {}
+      }
+      if (typeof prev.cleanup === 'function') {
+        try { prev.cleanup(); } catch (_) {}
+      }
     }
     this.activeRuns.delete(scopeKey);
   }
@@ -112,34 +120,44 @@ class HdlDiagnosticsManager {
     if (isExplicitPath && !fs.existsSync(slangPath)) return;
 
     const { files, projectRoot } = collectProjectFiles(filePath);
+    const extraVhdlFiles = this.getProjectVhdlFiles(filePath) || [];
+    const stubs = generateVhdlBlackboxStubs({ targetFile: filePath, svFiles: files, extraVhdlFiles });
     const standards = this.getLanguageStandards(filePath);
     const extraCompileArgs = getCompileArgs('slang', this.getToolArgs());
     const scopeKey = `sv:${path.resolve(projectRoot)}`;
     const fingerprint = computeFilesHash({
       kind: 'lint-sv',
       topModule: scopeKey,
-      files,
-      extra: { standards, extraCompileArgs, bin: slangPath }
+      files: stubs.vhdlFiles.length > 0 ? [...files, ...stubs.vhdlFiles] : files,
+      extra: { standards, extraCompileArgs, bin: slangPath, stubbedModules: stubs.stubbedModules }
     });
 
     if (!force && this.lastLintHash.get(scopeKey) === fingerprint) {
+      stubs.cleanup();
       return;
     }
 
     this._cancelInFlight(scopeKey);
     const runId = ++this._runSeq;
 
+    const slangFiles = stubs.stubFile ? [...files, stubs.stubFile] : files;
     const args = [
       ...slangStdArgs(files, standards),
       '--timescale', '1ns/1ps',
       '--error-limit', '50',
       ...extraCompileArgs,
-      ...files
+      ...slangFiles
     ];
 
     this.onStart(`Compiling ${path.basename(filePath)} with slang…`);
-    if (this.logger) this.logger.cmd(slangPath, args, projectRoot);
+    if (this.logger) {
+      if (stubs.stubbedModules.length > 0) {
+        this.logger.info(`Generated Verilog blackbox stubs for VHDL entities: ${stubs.stubbedModules.join(', ')}`);
+      }
+      this.logger.cmd(slangPath, args, projectRoot);
+    }
 
+    const absStubFile = stubs.stubFile ? path.resolve(stubs.stubFile) : '';
     const child = execFile(
       slangPath,
       args,
@@ -161,6 +179,7 @@ class HdlDiagnosticsManager {
             if (!m) continue;
             const rawFile = m[1].trim();
             const absFile = path.isAbsolute(rawFile) ? rawFile : path.resolve(projectRoot, rawFile);
+            if (absStubFile && path.resolve(absFile) === absStubFile) continue;
             const lineIdx = Math.max(0, parseInt(m[2], 10) - 1);
             const colIdx = Math.max(0, parseInt(m[3], 10) - 1);
             const sevStr = m[4].toLowerCase();
@@ -185,11 +204,12 @@ class HdlDiagnosticsManager {
           }
           if (this.logger) this.logger.info(`slang lint finished for ${path.basename(filePath)} (${totalDiags} diagnostic${totalDiags === 1 ? '' : 's'})`);
         } finally {
+          stubs.cleanup();
           this.onEnd();
         }
       }
     );
-    this.activeRuns.set(scopeKey, { runId, child });
+    this.activeRuns.set(scopeKey, { runId, child, cleanup: stubs.cleanup });
   }
 
   _lintVhdl(filePath, { force = false } = {}) {

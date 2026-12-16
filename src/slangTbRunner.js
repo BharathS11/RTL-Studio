@@ -121,7 +121,7 @@ function getModportDirection(ifaceMember, modportName) {
  *   - Testbench behavioral blocks (clock generators, stimulus drivers, monitors, tasks)
  *   - Logical signal & bus connections between testbench blocks, interfaces, and DUTs
  */
-function buildTestbenchGraph(ast, topName, projectRoot, projectFiles) {
+function buildTestbenchGraph(ast, topName, projectRoot, projectFiles, stubOriginMap = null) {
   const members = (ast && ast.design && ast.design.members) || [];
   const topInst = members.find(m => m.name === topName) || members[0];
   if (!topInst || !topInst.body || !topInst.body.members) {
@@ -202,7 +202,10 @@ function buildTestbenchGraph(ast, topName, projectRoot, projectFiles) {
     const inputs = [];
     const outputs = [];
     const instSrc = makeSrc(inst.source_file, inst.source_line, inst.source_column, projectRoot);
-    const defSrcArr = makeSrc(inst.body.source_file, inst.body.source_line, inst.body.source_column, projectRoot);
+    const vhdlOrigin = stubOriginMap && stubOriginMap.get(modType);
+    const defSrcArr = vhdlOrigin
+      ? [vhdlOrigin]
+      : makeSrc(inst.body.source_file, inst.body.source_line, inst.body.source_column, projectRoot);
 
     for (const conn of inst.connections || []) {
       const port = conn.port;
@@ -664,7 +667,7 @@ function resolveSlangBinary(yosysPath, configuredPath) {
 /**
  * Elaborate a non-synthesizable SystemVerilog testbench using standalone `slang --ast-json`.
  */
-function elaborateTestbenchWithSlang({ yosysPath, targetFile, topModule, files, projectRoot, slangPath: configuredSlangPath, languageStandards, toolArgs }) {
+function elaborateTestbenchWithSlang({ yosysPath, targetFile, topModule, files, projectRoot, slangPath: configuredSlangPath, languageStandards, toolArgs, stubFile = null, stubOriginMap = null }) {
   return new Promise((resolve, reject) => {
     const slangPath = resolveSlangBinary(yosysPath, configuredSlangPath);
     if (!slangPath) {
@@ -677,6 +680,7 @@ function elaborateTestbenchWithSlang({ yosysPath, targetFile, topModule, files, 
     );
 
     const extraCompileArgs = getCompileArgs('slang', toolArgs);
+    const slangInputFiles = stubFile ? [...files, stubFile] : files;
     const args = [
       ...slangStdArgs(files, languageStandards),
       '--timescale', '1ns/1ps',
@@ -684,7 +688,7 @@ function elaborateTestbenchWithSlang({ yosysPath, targetFile, topModule, files, 
       '--ast-json', tmpAst,
       '--ast-json-source-info',
       ...extraCompileArgs,
-      ...files
+      ...slangInputFiles
     ];
 
     execFile(
@@ -711,7 +715,7 @@ function elaborateTestbenchWithSlang({ yosysPath, targetFile, topModule, files, 
         }
 
         try {
-          const graph = buildTestbenchGraph(ast, topModule, projectRoot, files);
+          const graph = buildTestbenchGraph(ast, topModule, projectRoot, files, stubOriginMap);
           resolve(graph);
         } catch (buildErr) {
           reject(buildErr);
@@ -721,4 +725,4 @@ function elaborateTestbenchWithSlang({ yosysPath, targetFile, topModule, files, 
   });
 }
 
-module.exports = { elaborateTestbenchWithSlang, resolveSlangBinary };
+module.exports = { elaborateTestbenchWithSlang, buildTestbenchGraph, resolveSlangBinary };
