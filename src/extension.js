@@ -5,6 +5,7 @@ const path = require('path');
 const fs = require('fs');
 const { execFile } = require('child_process');
 const { elaborateModule, estimateGateStats, extractModuleName, findInstantiatedDut, isVhdlFile } = require('./yosysRunner');
+const { extractFsm, detectFsmVariables, computeFsmDotLayout } = require('./fsmExtractor');
 const { HdlProjectIndex, isHdlFile } = require('./hdlIndex');
 const { registerHdlLanguageFeatures } = require('./hdlLanguageFeatures');
 const { HdlDiagnosticsManager } = require('./hdlDiagnostics');
@@ -53,6 +54,8 @@ let currentTargetFile = null;
 let navHistory = []; // [{ moduleName, targetFile }]
 let navIndex = -1;
 const graphCache = new Map(); // moduleName -> graph (cleared on reload)
+let fsmPanel = null;
+let fsmSession = null; // { filePath, stateVar, language, rankdir }
 let sourceViewColumn = vscode.ViewColumn.One;
 let highlightDecoration = null;
 
@@ -351,6 +354,174 @@ function findElementForCursor(graph, doc, position) {
   }
 
   return bestNear;
+}
+
+function getFsmWebviewHtml(context, webview) {
+  const scriptUri = webview.asWebviewUri(vscode.Uri.joinPath(context.extensionUri, 'media', 'fsmWebview.js'));
+  const styleUri = webview.asWebviewUri(vscode.Uri.joinPath(context.extensionUri, 'media', 'fsmWebview.css'));
+  const nonce = Math.random().toString(36).slice(2) + Date.now().toString(36);
+
+  let cssText = '';
+  try {
+    cssText = fs.readFileSync(vscode.Uri.joinPath(context.extensionUri, 'media', 'fsmWebview.css').fsPath, 'utf8');
+  } catch (_) {
+    cssText = '';
+  }
+  const styleTag = cssText
+    ? `<style id="fsmWebviewStyles">${cssText}</style>`
+    : `<link rel="stylesheet" href="${styleUri}" />`;
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}'; img-src ${webview.cspSource} data: blob:;" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  ${styleTag}
+  <title>RTLStudio FSM</title>
+</head>
+<body>
+  <div id="fsmToolbar">
+    <span id="fsmTitleBadge">FSM Diagram</span>
+    <div id="fsmControls">
+      <button id="btnFsmDir" title="Toggle layout direction (Left-to-Right / Top-to-Bottom)">Dir: LR</button>
+      <button id="btnFsmConds" class="active-toggle" title="Show or hide transition conditions">Conditions</button>
+      <button id="btnFsmComments" class="active-toggle" title="Show or hide inline code comments on transitions">Comments</button>
+      <button id="btnFsmSelfLoops" class="active-toggle" title="Show or hide self-loop transitions">Self-loops</button>
+      <button id="btnFsmTable" title="Toggle Transitions Table drawer">Table</button>
+      <button id="btnFsmFit" title="Fit FSM to view">Fit</button>
+      <button id="btnFsmZoomIn" title="Zoom in">+</button>
+      <button id="btnFsmZoomOut" title="Zoom out">−</button>
+      <button id="btnFsmReload" title="Re-parse FSM from source">Reload</button>
+      <button id="btnFsmExport" title="Save FSM diagram as SVG">Export SVG</button>
+    </div>
+  </div>
+  <div id="fsmCanvasWrap">
+    <div id="fsmLegend">
+      <span class="legend-item"><span class="legend-dot reset"></span>Reset</span>
+      <span class="legend-item"><span class="legend-dot dead"></span>Dead-end</span>
+      <span class="legend-item"><span class="legend-dot unused"></span>Unused</span>
+      <span class="legend-item"><span class="legend-dot prev"></span>Previous</span>
+      <span class="legend-item"><span class="legend-dot next"></span>Next</span>
+    </div>
+    <aside id="fsmTableDrawer" class="hidden" aria-label="FSM Transitions Table">
+      <div id="fsmTableHeader">
+        <span>Transitions Table</span>
+        <button id="btnCloseFsmTable" class="icon-btn" title="Close Transitions Table">✕</button>
+      </div>
+      <div id="fsmTableWrap">
+        <table id="fsmTable">
+          <thead>
+            <tr>
+              <th>From</th>
+              <th>To</th>
+              <th>Condition</th>
+              <th class="num">Line</th>
+            </tr>
+          </thead>
+          <tbody id="fsmTableBody"></tbody>
+        </table>
+      </div>
+    </aside>
+    <svg id="fsmSvg" xmlns="http://www.w3.org/2000/svg">
+      <g id="fsmViewport"></g>
+    </svg>
+  </div>
+  <div id="fsmInspector">
+    <span id="fsmInspectorText">Click a state or transition to inspect. Double-click to jump to HDL source.</span>
+    <button id="btnFsmGoToSource" class="hidden">Go to Source</button>
+  </div>
+  <script nonce="${nonce}" src="${scriptUri}"></script>
+</body>
+</html>`;
+}
+
+async function loadAndRenderFsm(context, filePath, text, stateVar, language, rankdir = 'LR') {
+  const fsm = extractFsm({ text, filePath, stateVar, language });
+  const tc = getToolchain();
+  const layout = await computeFsmDotLayout(fsm, {
+    yosysPath: tc.yosys,
+    dotPath: tc.dot,
+    rankdir
+  });
+
+  if (!fsmPanel) {
+    fsmPanel = vscode.window.createWebviewPanel(
+      'rtlStudioFsmViewer',
+      `FSM: ${fsm.stateVar}`,
+      { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true },
+      {
+        enableScripts: true,
+        retainContextWhenHidden: true,
+        localResourceRoots: [vscode.Uri.joinPath(context.extensionUri, 'media')]
+      }
+    );
+
+    fsmPanel.iconPath = {
+      light: vscode.Uri.joinPath(context.extensionUri, 'media', 'sidebar-icon-light.svg'),
+      dark: vscode.Uri.joinPath(context.extensionUri, 'media', 'sidebar-icon-dark.svg')
+    };
+
+    fsmPanel.webview.html = getFsmWebviewHtml(context, fsmPanel.webview);
+
+    fsmPanel.onDidDispose(() => {
+      fsmPanel = null;
+      fsmSession = null;
+    });
+
+    fsmPanel.webview.onDidReceiveMessage(async (msg) => {
+      if (!msg) return;
+      if (msg.type === 'goToSource' && msg.loc) {
+        await revealSourceLocation(msg.loc, msg.label || '', false);
+      } else if ((msg.type === 'changeDirection' || msg.type === 'reloadFsm') && fsmSession) {
+        const nextDir = msg.rankdir || fsmSession.rankdir || 'LR';
+        let freshText = '';
+        try {
+          const openDoc = vscode.workspace.textDocuments.find(
+            d => d.uri.scheme === 'file' && path.resolve(d.uri.fsPath) === path.resolve(fsmSession.filePath)
+          );
+          freshText = openDoc ? openDoc.getText() : fs.readFileSync(fsmSession.filePath, 'utf8');
+        } catch (_) {
+          return;
+        }
+        await loadAndRenderFsm(context, fsmSession.filePath, freshText, fsmSession.stateVar, fsmSession.language, nextDir);
+      } else if (msg.type === 'exportFsmSvg' && fsmSession && msg.svgText) {
+        const defaultUri = vscode.Uri.file(
+          path.join(path.dirname(fsmSession.filePath), `${fsmSession.stateVar}_fsm.svg`)
+        );
+        const saveUri = await vscode.window.showSaveDialog({
+          defaultUri,
+          filters: { 'SVG Image': ['svg'] }
+        });
+        if (saveUri) {
+          fs.writeFileSync(saveUri.fsPath, msg.svgText, 'utf8');
+          vscode.window.showInformationMessage(`Saved FSM diagram to ${saveUri.fsPath}`);
+        }
+      }
+    });
+  } else {
+    fsmPanel.reveal(fsmPanel.viewColumn || vscode.ViewColumn.Beside, true);
+  }
+
+  fsmSession = {
+    filePath,
+    stateVar: fsm.stateVar,
+    language: fsm.language,
+    rankdir
+  };
+
+  fsmPanel.title = `FSM: ${fsm.moduleName}.${fsm.stateVar}`;
+  fsmPanel.webview.postMessage({
+    type: 'renderFsm',
+    fsm,
+    layout,
+    rankdir
+  });
+
+  if (activeLogger) {
+    activeLogger.info(`Rendered FSM diagram for ${fsm.moduleName}.${fsm.stateVar} (${fsm.states.length} states, ${fsm.transitions.length} transitions)`);
+  }
+  return fsm;
 }
 
 function getWebviewHtml(context, webview) {
@@ -773,6 +944,10 @@ function activate(context) {
       hdlIndex.indexFileText(doc.uri.fsPath, doc.getText());
       hierarchyProvider.refresh();
       diagManager.scheduleLint(doc, 250);
+      if (fsmPanel && fsmSession && path.resolve(doc.uri.fsPath) === path.resolve(fsmSession.filePath)) {
+        loadAndRenderFsm(context, fsmSession.filePath, doc.getText(), fsmSession.stateVar, fsmSession.language, fsmSession.rankdir)
+          .catch(() => {});
+      }
     }
   });
   const watcher = vscode.workspace.createFileSystemWatcher('**/*.{sv,svh,sva,svp,v,vh,vl,vhd,vhdl,vho,vht}');
@@ -960,6 +1135,71 @@ function activate(context) {
 
   // RTL Studio Sidebar & Project/Library/Extension Settings Commands
   const studioCmds = [
+    vscode.commands.registerCommand('rtlStudio.showFsmDiagram', async () => {
+      const editor = vscode.window.activeTextEditor;
+      if (!editor) {
+        vscode.window.showWarningMessage('Open a VHDL, Verilog, or SystemVerilog file and select an FSM state variable first.');
+        return;
+      }
+      if (editor.viewColumn) {
+        sourceViewColumn = editor.viewColumn;
+      }
+      const doc = editor.document;
+      const text = doc.getText();
+      const filePath = doc.uri.fsPath;
+      const langId = doc.languageId;
+
+      // 1. Prefer explicit text selection, else identifier under cursor
+      let candidateVar = '';
+      if (!editor.selection.isEmpty) {
+        const sel = doc.getText(editor.selection).trim();
+        const m = sel.match(/^[A-Za-z_][A-Za-z0-9_$]*$/);
+        if (m) candidateVar = m[0];
+      }
+      if (!candidateVar) {
+        const wr = doc.getWordRangeAtPosition(editor.selection.active, /[A-Za-z_][A-Za-z0-9_$]*/);
+        if (wr) candidateVar = doc.getText(wr);
+      }
+
+      let chosenVar = '';
+      if (candidateVar) {
+        const probe = extractFsm({ text, filePath, stateVar: candidateVar, language: langId });
+        if (probe.states.length > 0 && (probe.transitions.length > 0 || probe.states.length >= 2)) {
+          chosenVar = candidateVar;
+        }
+      }
+
+      // 2. Fallback: auto-detect FSM state variables in the current file
+      if (!chosenVar) {
+        const detected = detectFsmVariables(text, filePath, langId);
+        if (detected.length === 1) {
+          chosenVar = detected[0].stateVar;
+        } else if (detected.length > 1) {
+          const picked = await vscode.window.showQuickPick(
+            detected.map(d => ({
+              label: `$(type-hierarchy) ${d.stateVar}${d.nextStateVar ? ' / ' + d.nextStateVar : ''}`,
+              description: `${d.stateCount} states · ${d.transitionCount} transitions`,
+              stateVar: d.stateVar
+            })),
+            { placeHolder: candidateVar
+              ? `'${candidateVar}' is not an FSM state variable. Pick a detected FSM in this file:`
+              : 'Select an FSM state variable to visualize:' }
+          );
+          if (!picked) return;
+          chosenVar = picked.stateVar;
+        } else {
+          vscode.window.showWarningMessage(
+            candidateVar
+              ? `Could not extract an FSM for '${candidateVar}' in ${path.basename(filePath)}. Select the FSM state variable (used in a case statement or enum) and right-click.`
+              : `No Finite State Machine detected in ${path.basename(filePath)}.`
+          );
+          return;
+        }
+      }
+
+      const dir = (fsmSession && fsmSession.rankdir) || 'LR';
+      await loadAndRenderFsm(context, filePath, text, chosenVar, langId, dir);
+    }),
     vscode.commands.registerCommand('rtlStudio.openSidebar', async () => {
       await vscode.commands.executeCommand('workbench.view.extension.rtlStudio');
     }),

@@ -1,0 +1,408 @@
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html, body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  background: var(--vscode-editor-background, #1e1e1e);
+  color: var(--vscode-editor-foreground, #d4d4d4);
+  font-family: var(--vscode-font-family, -apple-system, BlinkMacSystemFont, sans-serif);
+  font-size: 12px;
+}
+
+#fsmToolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  background: var(--vscode-editorWidget-background, #252526);
+  border-bottom: 1px solid var(--vscode-panel-border, #3c3c3c);
+  flex-shrink: 0;
+}
+
+#fsmTitleBadge {
+  font-weight: 700;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--vscode-textLink-foreground, #4fc1ff);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#fsmControls {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+button {
+  padding: 3px 8px;
+  border-radius: 3px;
+  border: 1px solid var(--vscode-button-border, transparent);
+  background: var(--vscode-button-secondaryBackground, #3a3d41);
+  color: var(--vscode-button-secondaryForeground, #ffffff);
+  cursor: pointer;
+  font-size: 11.5px;
+}
+
+button:hover {
+  background: var(--vscode-button-secondaryHoverBackground, #45494e);
+}
+
+button.active-toggle {
+  background: var(--vscode-button-background, #0e639c);
+  color: var(--vscode-button-foreground, #ffffff);
+}
+
+.hidden {
+  display: none !important;
+}
+
+#fsmCanvasWrap {
+  position: relative;
+  flex: 1;
+  overflow: hidden;
+  cursor: grab;
+  background-image: radial-gradient(rgba(128,128,128,0.16) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+#fsmCanvasWrap.dragging {
+  cursor: grabbing;
+}
+
+#fsmSvg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  user-select: none;
+}
+
+/* Legend overlay */
+#fsmLegend {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 9px;
+  border-radius: 4px;
+  background: rgba(30, 30, 34, 0.85);
+  border: 1px solid var(--vscode-panel-border, #3c3c3c);
+  font-size: 10.5px;
+  color: #cccccc;
+  z-index: 10;
+  pointer-events: auto;
+}
+
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.legend-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+.legend-dot.reset { background: #1e3b35; border: 2px solid #4ec9b0; }
+.legend-dot.dead { background: #3b1e1e; border: 2px solid #f14c4c; }
+.legend-dot.unused { background: transparent; border: 1.5px dashed #f14c4c; }
+.legend-dot.prev { background: #4fc1ff; }
+.legend-dot.next { background: #4ec9b0; }
+
+/* States */
+.fsm-state {
+  cursor: pointer;
+}
+
+.fsm-state-shape {
+  fill: #202b38;
+  stroke: #569cd6;
+  stroke-width: 2;
+  transition: stroke 0.12s ease, fill 0.12s ease;
+}
+
+.fsm-state.reset-state .fsm-state-shape {
+  fill: #18302b;
+  stroke: #4ec9b0;
+  stroke-width: 2.2;
+}
+
+.fsm-state-inner-ring {
+  fill: none;
+  stroke: #4ec9b0;
+  stroke-width: 1.1;
+  opacity: 0.75;
+}
+
+.fsm-state.dead-state .fsm-state-shape {
+  fill: #341d1d;
+  stroke: #f14c4c;
+  stroke-width: 2.2;
+}
+
+.fsm-state.unused-state .fsm-state-shape {
+  fill: #2a1d1d;
+  stroke: #f14c4c;
+  stroke-width: 1.8;
+  stroke-dasharray: 5 3;
+}
+
+.fsm-state.unresolved-state .fsm-state-shape {
+  fill: #322c1b;
+  stroke: #dcdcaa;
+  stroke-width: 2;
+  stroke-dasharray: 4 3;
+}
+
+.fsm-state-name {
+  fill: #f2f2f2;
+  font-size: 11.5px;
+  font-weight: 700;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.fsm-state-enc {
+  fill: #9cdcfe;
+  font-size: 9px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+/* Reset indicator */
+.fsm-reset-group {
+  cursor: pointer;
+}
+
+.fsm-reset-dot {
+  fill: #4ec9b0;
+  stroke: #1e1e1e;
+  stroke-width: 1.5;
+}
+
+.fsm-reset-label {
+  fill: #4ec9b0;
+  font-size: 9px;
+  font-weight: 700;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.fsm-reset-path {
+  fill: none;
+  stroke: #4ec9b0;
+  stroke-width: 1.8;
+  stroke-dasharray: 5 3;
+}
+
+/* Edges */
+.fsm-edge {
+  cursor: pointer;
+}
+
+.fsm-edge-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 14;
+}
+
+.fsm-edge-path {
+  fill: none;
+  stroke: #8ea4c8;
+  stroke-width: 1.7;
+  transition: stroke 0.12s ease, stroke-width 0.12s ease;
+}
+
+.fsm-edge-path.dashed {
+  stroke: #dcdcaa;
+  stroke-dasharray: 5 3;
+}
+
+.fsm-edge.default-edge .fsm-edge-path {
+  stroke-dasharray: 4 3;
+  opacity: 0.85;
+}
+
+.fsm-edge:hover .fsm-edge-path {
+  stroke: #ffd166;
+  stroke-width: 2.6;
+}
+
+.fsm-edge-label-bg {
+  fill: rgba(24, 28, 36, 0.9);
+  stroke: rgba(120, 136, 160, 0.45);
+  stroke-width: 0.8;
+}
+
+.fsm-edge-label-text {
+  fill: #e2e8f0;
+  font-size: 9.5px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.fsm-edge-label-text.comment {
+  fill: #6a9955;
+  font-style: italic;
+}
+
+/* Selection & prev/next highlighting (DVT style) */
+.dimmed {
+  opacity: 0.2;
+}
+
+.fsm-state.selected .fsm-state-shape {
+  stroke: #ffd166;
+  stroke-width: 3.2;
+  filter: drop-shadow(0 0 8px rgba(255, 209, 102, 0.8));
+}
+
+.fsm-state.prev-hl .fsm-state-shape {
+  stroke: #4fc1ff;
+  stroke-width: 2.8;
+  filter: drop-shadow(0 0 6px rgba(79, 193, 255, 0.65));
+}
+
+.fsm-state.next-hl .fsm-state-shape {
+  stroke: #4ec9b0;
+  stroke-width: 2.8;
+  filter: drop-shadow(0 0 6px rgba(78, 201, 176, 0.65));
+}
+
+.fsm-edge.selected .fsm-edge-path {
+  stroke: #ffd166;
+  stroke-width: 3;
+  filter: drop-shadow(0 0 6px rgba(255, 209, 102, 0.75));
+}
+
+.fsm-edge.prev-hl .fsm-edge-path {
+  stroke: #4fc1ff;
+  stroke-width: 2.6;
+}
+
+.fsm-edge.next-hl .fsm-edge-path {
+  stroke: #4ec9b0;
+  stroke-width: 2.6;
+}
+
+/* Transitions Table Drawer */
+#fsmTableDrawer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 340px;
+  max-width: 90vw;
+  display: flex;
+  flex-direction: column;
+  background: var(--vscode-sideBar-background, #252526);
+  border-left: 1px solid var(--vscode-panel-border, #3c3c3c);
+  box-shadow: -4px 0 16px rgba(0, 0, 0, 0.35);
+  z-index: 15;
+  cursor: default;
+  user-select: text;
+}
+
+#fsmTableHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  background: var(--vscode-editorWidget-background, #2d2d30);
+  border-bottom: 1px solid var(--vscode-panel-border, #3c3c3c);
+  font-weight: 700;
+}
+
+#fsmTableWrap {
+  flex: 1;
+  overflow-y: auto;
+}
+
+#fsmTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+}
+
+#fsmTable th,
+#fsmTable td {
+  padding: 5px 7px;
+  border-bottom: 1px solid rgba(128, 128, 128, 0.18);
+  text-align: left;
+  vertical-align: top;
+}
+
+#fsmTable th {
+  position: sticky;
+  top: 0;
+  background: var(--vscode-editorWidget-background, #2d2d30);
+  font-family: var(--vscode-font-family, sans-serif);
+  font-size: 10.5px;
+  font-weight: 600;
+  opacity: 0.85;
+}
+
+#fsmTable td.num,
+#fsmTable th.num {
+  text-align: right;
+  opacity: 0.7;
+}
+
+#fsmTable tbody tr {
+  cursor: pointer;
+}
+
+#fsmTable tbody tr:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+#fsmTable tbody tr.selected {
+  background: rgba(255, 209, 102, 0.18);
+}
+
+.fsm-table-empty {
+  text-align: center;
+  padding: 16px;
+  opacity: 0.7;
+}
+
+.icon-btn {
+  padding: 2px 6px;
+  background: transparent;
+  color: var(--vscode-editor-foreground, #cccccc);
+  border: none;
+}
+
+.icon-btn:hover {
+  background: var(--vscode-toolbar-hoverBackground, rgba(255, 255, 255, 0.1));
+}
+
+#fsmInspector {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 5px 10px;
+  background: var(--vscode-statusBar-background, #007acc);
+  color: var(--vscode-statusBar-foreground, #ffffff);
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+#fsmInspectorText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

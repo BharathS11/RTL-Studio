@@ -33,6 +33,7 @@
     "onView:rtlSchematic.hierarchyView",
     "onCommand:rtlSchematic.openDiagram",
     "onCommand:rtlSchematic.viewInDiagram",
+    "onCommand:rtlStudio.showFsmDiagram",
     "onView:rtlStudio.projectsView",
     "onView:rtlStudio.filesView",
     "onView:rtlStudio.configurationView",
@@ -150,6 +151,11 @@
       {
         "command": "rtlSchematic.viewInDiagram",
         "title": "RTLStudio: View in Block Diagram"
+      },
+      {
+        "command": "rtlStudio.showFsmDiagram",
+        "title": "RTLStudio: Show FSM Diagram",
+        "icon": "$(type-hierarchy)"
       },
       {
         "command": "rtlSchematic.setHierarchyTop",
@@ -301,6 +307,11 @@
           "command": "rtlSchematic.viewInDiagram",
           "when": "resourceExtname == .sv || resourceExtname == .v || resourceExtname == .svh || resourceExtname == .vhd || resourceExtname == .vhdl || editorLangId == systemverilog || editorLangId == verilog || editorLangId == vhdl",
           "group": "navigation@1"
+        },
+        {
+          "command": "rtlStudio.showFsmDiagram",
+          "when": "resourceExtname == .sv || resourceExtname == .v || resourceExtname == .svh || resourceExtname == .vhd || resourceExtname == .vhdl || editorLangId == systemverilog || editorLangId == verilog || editorLangId == vhdl",
+          "group": "navigation@2"
         }
       ],
       "editor/title": [
