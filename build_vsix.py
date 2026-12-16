@@ -16,18 +16,18 @@ DISPLAY_NAME = PKG["displayName"]
 DESCRIPTION = PKG["description"]
 OUT_VSIX = ROOT / f"{VSIX_BASE}-{VERSION}.vsix"
 
-CONTENT_TYPES = """<?xml version="1.0" encoding="utf-8"?>
-<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
-  <Default Extension=".json" ContentType="application/json" />
-  <Default Extension=".js" ContentType="application/javascript" />
-  <Default Extension=".css" ContentType="text/css" />
-  <Default Extension=".md" ContentType="text/markdown" />
-  <Default Extension=".png" ContentType="image/png" />
-  <Default Extension=".svg" ContentType="image/svg+xml" />
-  <Default Extension=".txt" ContentType="text/plain" />
-  <Default Extension=".vsixmanifest" ContentType="text/xml" />
-</Types>
-"""
+MIME_BY_EXT = {
+    "json": "application/json",
+    "js": "application/javascript",
+    "css": "text/css",
+    "md": "text/markdown",
+    "png": "image/png",
+    "svg": "image/svg+xml",
+    "txt": "text/plain",
+    "sh": "text/plain",
+    "ps1": "text/plain",
+    "vsixmanifest": "text/xml",
+}
 
 VSIX_MANIFEST = f"""<?xml version="1.0" encoding="utf-8"?>
 <PackageManifest Version="2.0.0" xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011" xmlns:d="http://schemas.microsoft.com/developer/vsx-schema-design/2011">
@@ -54,31 +54,56 @@ VSIX_MANIFEST = f"""<?xml version="1.0" encoding="utf-8"?>
     <Asset Type="Microsoft.VisualStudio.Services.Icons.Default" Path="extension/media/icon.png" Addressable="true" />
     <Asset Type="Microsoft.VisualStudio.Services.Content.Details" Path="extension/README.md" Addressable="true" />
     <Asset Type="Microsoft.VisualStudio.Services.Content.Changelog" Path="extension/CHANGELOG.md" Addressable="true" />
-    <Asset Type="Microsoft.VisualStudio.Services.Content.License" Path="extension/LICENSE" Addressable="true" />
+    <Asset Type="Microsoft.VisualStudio.Services.Content.License" Path="extension/LICENSE.txt" Addressable="true" />
   </Assets>
 </PackageManifest>
 """
 
 INCLUDE_FILES = [
-    "package.json",
-    "README.md",
-    "USER_GUIDE.md",
-    "CHANGELOG.md",
-    "LICENSE",
-    "language-configuration-sv.json",
-    "language-configuration-vhdl.json",
+    ("package.json", "extension/package.json"),
+    ("README.md", "extension/README.md"),
+    ("USER_GUIDE.md", "extension/USER_GUIDE.md"),
+    ("CHANGELOG.md", "extension/CHANGELOG.md"),
+    ("LICENSE", "extension/LICENSE.txt"),
+    ("language-configuration-sv.json", "extension/language-configuration-sv.json"),
+    ("language-configuration-vhdl.json", "extension/language-configuration-vhdl.json"),
 ]
 for sub in ("src", "media", "syntaxes", "scripts"):
     sub_dir = ROOT / sub
     if sub_dir.exists():
         for p in sorted(sub_dir.rglob("*")):
             if p.is_file():
-                INCLUDE_FILES.append(p.relative_to(ROOT).as_posix())
+                rel = p.relative_to(ROOT).as_posix()
+                INCLUDE_FILES.append((rel, f"extension/{rel}"))
+
+
+def build_content_types(arc_names):
+    exts = {"vsixmanifest"}
+    overrides = []
+    for arc in arc_names:
+        suffix = Path(arc).suffix.lstrip(".").lower()
+        if suffix:
+            exts.add(suffix)
+        else:
+            overrides.append(f'  <Override PartName="/{arc}" ContentType="text/plain" />')
+    lines = [
+        '<?xml version="1.0" encoding="utf-8"?>',
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">',
+    ]
+    for ext in sorted(exts):
+        mime = MIME_BY_EXT.get(ext, "application/octet-stream")
+        lines.append(f'  <Default Extension="{ext}" ContentType="{mime}" />')
+    lines.extend(overrides)
+    lines.append("</Types>")
+    return "\n".join(lines) + "\n"
+
+
+CONTENT_TYPES = build_content_types([arc for _, arc in INCLUDE_FILES])
 
 with zipfile.ZipFile(OUT_VSIX, "w", compression=zipfile.ZIP_DEFLATED) as zf:
     zf.writestr("[Content_Types].xml", CONTENT_TYPES)
     zf.writestr("extension.vsixmanifest", VSIX_MANIFEST)
-    for rel in INCLUDE_FILES:
-        zf.write(ROOT / rel, f"extension/{rel}")
+    for src_rel, arc_name in INCLUDE_FILES:
+        zf.write(ROOT / src_rel, arc_name)
 
 print(f"Built {OUT_VSIX} ({OUT_VSIX.stat().st_size} bytes, {len(INCLUDE_FILES)} files)")
