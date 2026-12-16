@@ -48,6 +48,8 @@
   let dragStartY = 0;
   let dragOrigTx = 0;
   let dragOrigTy = 0;
+  let transformRaf = 0;
+  let interactingTimer = 0;
 
   // Lookup maps rebuilt on each render
   const edgeElsById = new Map();
@@ -67,8 +69,26 @@
     return node;
   }
 
+  function markInteracting() {
+    svg.classList.add('interacting');
+    if (interactingTimer) clearTimeout(interactingTimer);
+    interactingTimer = setTimeout(() => {
+      interactingTimer = 0;
+      svg.classList.remove('interacting');
+    }, 140);
+  }
+
   function applyTransform() {
     viewport.setAttribute('transform', `translate(${tx.toFixed(2)}, ${ty.toFixed(2)}) scale(${scale.toFixed(4)})`);
+  }
+
+  function scheduleTransform({ interacting = false } = {}) {
+    if (interacting) markInteracting();
+    if (transformRaf) return;
+    transformRaf = requestAnimationFrame(() => {
+      transformRaf = 0;
+      applyTransform();
+    });
   }
 
   function usableCanvasWidth() {
@@ -1035,7 +1055,7 @@
     if (!isDragging) return;
     tx = dragOrigTx + (e.clientX - dragStartX);
     ty = dragOrigTy + (e.clientY - dragStartY);
-    applyTransform();
+    scheduleTransform({ interacting: true });
   });
 
   window.addEventListener('mouseup', () => {
@@ -1057,7 +1077,7 @@
     tx = mx - (mx - tx) * (newScale / scale);
     ty = my - (my - ty) * (newScale / scale);
     scale = newScale;
-    applyTransform();
+    scheduleTransform({ interacting: true });
   }, { passive: false });
 
   if (tableDrawer) {
@@ -1143,7 +1163,7 @@
     tx = cx - (cx - tx) * (ns / scale);
     ty = cy - (cy - ty) * (ns / scale);
     scale = ns;
-    applyTransform();
+    scheduleTransform();
   });
   document.getElementById('btnFsmZoomOut').addEventListener('click', () => {
     const rect = canvasWrap.getBoundingClientRect();
@@ -1152,7 +1172,7 @@
     tx = cx - (cx - tx) * (ns / scale);
     ty = cy - (cy - ty) * (ns / scale);
     scale = ns;
-    applyTransform();
+    scheduleTransform();
   });
   document.getElementById('btnFsmReload').addEventListener('click', () => {
     vscode.postMessage({ type: 'reloadFsm', rankdir });
@@ -1161,6 +1181,7 @@
     if (!currentLayout) return;
     const b = contentBounds || { minX: 0, minY: 0, width: currentLayout.width, height: currentLayout.height };
     const clone = svg.cloneNode(true);
+    clone.classList.remove('interacting');
     clone.setAttribute('viewBox', `${Math.floor(b.minX)} ${Math.floor(b.minY)} ${Math.ceil(b.width)} ${Math.ceil(b.height)}`);
     clone.setAttribute('width', String(Math.ceil(b.width)));
     clone.setAttribute('height', String(Math.ceil(b.height)));

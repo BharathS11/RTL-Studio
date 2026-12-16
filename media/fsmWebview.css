@@ -558,3 +558,8 @@ button.active-toggle {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* Performance: fast interaction mode during pan/zoom */
+#fsmSvg.interacting * {
+  shape-rendering: optimizeSpeed;
+}

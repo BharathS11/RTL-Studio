@@ -621,25 +621,42 @@ class HdlProjectIndex {
     }
   }
 
-  indexFileText(filePath, text) {
+  indexFileText(filePath, text, meta = {}) {
     const abs = path.resolve(filePath);
-    if (!isHdlFile(abs)) return;
+    if (!isHdlFile(abs)) return false;
+    const existing = this.fileData.get(abs);
+    if (existing && existing.text === text) {
+      if (meta.mtimeMs !== undefined) existing.mtimeMs = meta.mtimeMs;
+      if (meta.size !== undefined) existing.size = meta.size;
+      return false;
+    }
     const isVhdl = isVhdlFile(abs);
     const parsed = isVhdl ? parseVhdlFile(abs, text) : parseSvFile(abs, text);
     this.fileData.set(abs, {
       ...parsed,
       text,
-      isVhdl
+      isVhdl,
+      mtimeMs: meta.mtimeMs !== undefined ? meta.mtimeMs : (existing ? existing.mtimeMs : 0),
+      size: meta.size !== undefined ? meta.size : Buffer.byteLength(text, 'utf8')
     });
+    return true;
   }
 
   indexFileFromDisk(filePath) {
     try {
       const abs = path.resolve(filePath);
-      if (!isHdlFile(abs) || !fs.existsSync(abs) || !fs.statSync(abs).isFile()) return;
+      if (!isHdlFile(abs) || !fs.existsSync(abs)) return false;
+      const stat = fs.statSync(abs);
+      if (!stat.isFile()) return false;
+      const existing = this.fileData.get(abs);
+      if (existing && existing.mtimeMs === stat.mtimeMs && existing.size === stat.size) {
+        return false;
+      }
       const text = fs.readFileSync(abs, 'utf8');
-      this.indexFileText(abs, text);
-    } catch (_) {}
+      return this.indexFileText(abs, text, { mtimeMs: stat.mtimeMs, size: stat.size });
+    } catch (_) {
+      return false;
+    }
   }
 
   removeFile(filePath) {

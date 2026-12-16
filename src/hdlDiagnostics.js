@@ -6,6 +6,7 @@ const path = require('path');
 const vscode = require('vscode');
 const { collectProjectFiles } = require('./yosysRunner');
 const { isVhdlFile, isHdlFile } = require('./hdlIndex');
+const { computeFilesHash } = require('./artifactCache');
 const toolPaths = require('./toolPaths');
 const { ghdlStdFlag, slangStdArgs } = require('./languageStandards');
 const { getCompileArgs } = require('./toolArgs');
@@ -14,6 +15,10 @@ const { getCompileArgs } = require('./toolArgs');
  * Real-time HDL diagnostics provider powered by OSS CAD Suite:
  *  - `slang` for SystemVerilog / Verilog (project-wide via filelist.f)
  *  - `ghdl -s --std=08` (or configured project VHDL standard) for VHDL
+ *
+ * Includes per-file debouncing, content-hash deduplication (skips redundant
+ * lint runs when source files and flags haven't changed), and in-flight
+ * process cancellation so stale runs never overwrite newer diagnostics.
  */
 class HdlDiagnosticsManager {
   constructor(getYosysPath, statusCallbacks = {}) {
@@ -25,15 +30,27 @@ class HdlDiagnosticsManager {
     this.logger = statusCallbacks.logger || null;
     this.collection = vscode.languages.createDiagnosticCollection('rtlStudioHdl');
     this.timers = new Map();
+    this.lastLintHash = new Map(); // scopeKey -> sha256
+    this.activeRuns = new Map(); // scopeKey -> { runId, child }
+    this._runSeq = 0;
   }
 
   dispose() {
     for (const t of this.timers.values()) clearTimeout(t);
     this.timers.clear();
+    for (const run of this.activeRuns.values()) {
+      try { if (run.child && !run.child.killed) run.child.kill(); } catch (_) {}
+    }
+    this.activeRuns.clear();
+    this.lastLintHash.clear();
     this.collection.dispose();
   }
 
-  scheduleLint(doc, delayMs = 350, { isOpenEvent = false } = {}) {
+  invalidateCache() {
+    this.lastLintHash.clear();
+  }
+
+  scheduleLint(doc, delayMs = 350, { isOpenEvent = false, force = false } = {}) {
     if (!doc || doc.uri.scheme !== 'file') return;
     const cfg = vscode.workspace.getConfiguration('rtlStudio');
     if (!cfg.get('enableLinting', true)) return;
@@ -46,12 +63,12 @@ class HdlDiagnosticsManager {
     if (prev) clearTimeout(prev);
     const t = setTimeout(() => {
       this.timers.delete(filePath);
-      this.lintFile(filePath);
+      this.lintFile(filePath, { force });
     }, delayMs);
     this.timers.set(filePath, t);
   }
 
-  lintFile(filePath) {
+  lintFile(filePath, { force = false } = {}) {
     const cfg = vscode.workspace.getConfiguration('rtlStudio');
     if (!cfg.get('enableLinting', true)) {
       this.collection.clear();
@@ -59,10 +76,18 @@ class HdlDiagnosticsManager {
     }
 
     if (isVhdlFile(filePath)) {
-      this._lintVhdl(filePath);
+      this._lintVhdl(filePath, { force });
     } else {
-      this._lintSv(filePath);
+      this._lintSv(filePath, { force });
     }
+  }
+
+  _cancelInFlight(scopeKey) {
+    const prev = this.activeRuns.get(scopeKey);
+    if (prev && prev.child && !prev.child.killed) {
+      try { prev.child.kill(); } catch (_) {}
+    }
+    this.activeRuns.delete(scopeKey);
   }
 
   /**
@@ -76,26 +101,34 @@ class HdlDiagnosticsManager {
     return { bin, isExplicitPath: toolPaths.isExplicitPath(bin) };
   }
 
-  /**
-   * Environment for a lint child process: puts the OSS CAD Suite `bin`/`lib`
-   * on PATH (and Qt/GTK plugin locations) so suite binaries resolve their
-   * DLLs, matching the suite's bundled environment script.
-   */
   _envForTool(toolName) {
     const cfg = vscode.workspace.getConfiguration('rtlStudio');
     const bin = toolPaths.resolveToolPath(toolName, cfg.get(`${toolName}Path`, ''), this.getYosysPath());
     return toolPaths.buildToolEnv({ binDir: toolPaths.binDirOf(bin) });
   }
 
-  _lintSv(filePath) {
+  _lintSv(filePath, { force = false } = {}) {
     const { bin: slangPath, isExplicitPath } = this._resolveTool('slang');
     if (isExplicitPath && !fs.existsSync(slangPath)) return;
 
     const { files, projectRoot } = collectProjectFiles(filePath);
     const standards = this.getLanguageStandards(filePath);
     const extraCompileArgs = getCompileArgs('slang', this.getToolArgs());
-    // slang has no `--no-color` flag (color is opt-in via `--color-diagnostics`);
-    // passing an unknown option makes it exit before parsing, so diagnostics vanish.
+    const scopeKey = `sv:${path.resolve(projectRoot)}`;
+    const fingerprint = computeFilesHash({
+      kind: 'lint-sv',
+      topModule: scopeKey,
+      files,
+      extra: { standards, extraCompileArgs, bin: slangPath }
+    });
+
+    if (!force && this.lastLintHash.get(scopeKey) === fingerprint) {
+      return;
+    }
+
+    this._cancelInFlight(scopeKey);
+    const runId = ++this._runSeq;
+
     const args = [
       ...slangStdArgs(files, standards),
       '--timescale', '1ns/1ps',
@@ -107,12 +140,17 @@ class HdlDiagnosticsManager {
     this.onStart(`Compiling ${path.basename(filePath)} with slang…`);
     if (this.logger) this.logger.cmd(slangPath, args, projectRoot);
 
-    execFile(
+    const child = execFile(
       slangPath,
       args,
       { cwd: projectRoot, maxBuffer: 16 * 1024 * 1024, env: this._envForTool('slang') },
       (_err, stdout, stderr) => {
         try {
+          const cur = this.activeRuns.get(scopeKey);
+          if (!cur || cur.runId !== runId) return;
+          this.activeRuns.delete(scopeKey);
+          this.lastLintHash.set(scopeKey, fingerprint);
+
           const output = `${stderr || ''}\n${stdout || ''}`;
           const perFile = new Map();
           for (const f of files) perFile.set(path.resolve(f), []);
@@ -151,16 +189,14 @@ class HdlDiagnosticsManager {
         }
       }
     );
+    this.activeRuns.set(scopeKey, { runId, child });
   }
 
-  _lintVhdl(filePath) {
+  _lintVhdl(filePath, { force = false } = {}) {
     const { bin: ghdlPath, isExplicitPath } = this._resolveTool('ghdl');
     if (isExplicitPath && !fs.existsSync(ghdlPath)) return;
 
     const absFile = path.resolve(filePath);
-    // Analyze the project's VHDL sources together so `use work.<pkg>.all` resolves,
-    // and enable the legacy Synopsys packages (std_logic_arith/_unsigned/_signed)
-    // used by Quartus/Altera-generated VHDL.
     let files = [absFile];
     let projectRoot = path.dirname(absFile);
     try {
@@ -175,17 +211,37 @@ class HdlDiagnosticsManager {
 
     const standards = this.getLanguageStandards(filePath);
     const extraCompileArgs = getCompileArgs('ghdl', this.getToolArgs());
+    const scopeKey = `vhdl:${path.resolve(projectRoot)}`;
+    const fingerprint = computeFilesHash({
+      kind: 'lint-vhdl',
+      topModule: scopeKey,
+      files,
+      extra: { standards, extraCompileArgs, bin: ghdlPath }
+    });
+
+    if (!force && this.lastLintHash.get(scopeKey) === fingerprint) {
+      return;
+    }
+
+    this._cancelInFlight(scopeKey);
+    const runId = ++this._runSeq;
+
     const args = ['-s', ghdlStdFlag(standards), '-fsynopsys', ...extraCompileArgs, ...files];
 
     this.onStart(`Compiling ${path.basename(filePath)} with ghdl…`);
     if (this.logger) this.logger.cmd(ghdlPath, args, projectRoot);
 
-    execFile(
+    const child = execFile(
       ghdlPath,
       args,
       { cwd: projectRoot, maxBuffer: 8 * 1024 * 1024, env: this._envForTool('ghdl') },
       (_err, stdout, stderr) => {
         try {
+          const cur = this.activeRuns.get(scopeKey);
+          if (!cur || cur.runId !== runId) return;
+          this.activeRuns.delete(scopeKey);
+          this.lastLintHash.set(scopeKey, fingerprint);
+
           const output = `${stderr || ''}\n${stdout || ''}`;
           const perFile = new Map();
           for (const f of files) perFile.set(path.resolve(f), []);
@@ -222,6 +278,7 @@ class HdlDiagnosticsManager {
         }
       }
     );
+    this.activeRuns.set(scopeKey, { runId, child });
   }
 }
 

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.9.0 — Persistent Content-Hash Caching, Incremental Indexing/Linting & Webview Rendering Optimizations
+- **Persistent Content-Hash Artifact Cache (`src/artifactCache.js`, `src/extension.js`):** Added a two-tier (in-memory + persistent disk JSON LRU, up to 64 entries) cache keyed by SHA-256 hash of all contributing HDL file contents, top module/state variable, language standards, tool arguments, and tool paths. Schematic elaboration graphs (`yosys` + `dot`), gate-level synthesis stats (`techmap + abc`), and FSM layouts open instantaneously across VS Code restarts whenever source files are unchanged; explicit **Reload** bypasses the cache.
+- **Incremental Indexing & Coalesced/Cancellable Linting (`src/hdlIndex.js`, `src/hdlDiagnostics.js`, `src/extension.js`):**
+  - `HdlProjectIndex` now skips re-reading/re-parsing unchanged files via `mtimeMs`/`size` (`indexFileFromDisk`) and identical-text checks (`indexFileText`).
+  - Live `onDidChangeTextDocument` re-indexing is debounced (`180ms` per file) instead of re-parsing on every keystroke.
+  - `HdlDiagnosticsManager` deduplicates redundant `slang`/`ghdl` lint runs using SHA-256 hashes of project files, standards, and tool args, cancels superseded in-flight child processes (`child.kill()` + monotonic `runId` guard), invalidates automatically on configuration/standard changes, and supports `{ force: true }` for manual **Lint Active Project**.
+- **Webview Rendering Optimizations (`media/webview.js`, `media/webview.css`, `media/fsmWebview.js`, `media/fsmWebview.css`):**
+  - Coalesced pan/zoom transforms into `requestAnimationFrame` (`scheduleTransform`) with `.interacting` fast-path rendering (`shape-rendering: optimizeSpeed`) during active drags/scrolls.
+  - Added zoom Level-of-Detail (`.lod-low` hiding tiny pin labels, pin dots, bus width badges, and mini-labels when `scale < 0.30`) and viewport culling (`.culled` hiding off-screen blocks, ports, and nets on large schematics with `>= 120` elements while always preserving selected/connected elements and full-fidelity SVG exports).
+- **Documentation & Tests:** Updated `project-specs.md` to `0.9.0` (including Gate/Cell Statistics, Interactive FSM Diagram Viewer, and the `0.9.0` Performance Architecture) and added `test/performanceOptimizations.test.js`.
+
 ## 0.8.28 — Roll up dependency install buttons into Install/Locate Toolchain
 - **Simplified sidebar UI (`src/sidebarViews.js`, `package.json`, `src/extension.js`):** Removed the separate **Install All Dependencies**, **Install GHDL (pinned release)**, and **Install Graphviz dot (pinned release)** buttons from the sidebar; their functionality is now rolled into the single **Install / Locate Toolchain** button. The same commands (`rtlStudio.installGhdl`, `rtlStudio.installGraphviz`, `rtlStudio.installAllDependencies`) remain available from the Command Palette for users who prefer it.
 - **Orchestrated flow unchanged:** The first-launch prompt and the **Install / Locate Toolchain** sidebar button both invoke the full sequential install — OSS CAD Suite (yosys/slang), GHDL, then Graphviz — with a **Reinstall/Skip** prompt before each step when that tool is already present.

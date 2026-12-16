@@ -704,3 +704,21 @@ button:disabled {
   white-space: pre-wrap;
   word-break: break-word;
 }
+
+/* Performance: fast interaction mode, zoom LOD, and viewport culling */
+#schematicSvg.interacting * {
+  shape-rendering: optimizeSpeed;
+}
+
+#schematicSvg.lod-low .pin-label,
+#schematicSvg.lod-low .pin-dot,
+#schematicSvg.lod-low .net-badge-bg,
+#schematicSvg.lod-low .net-badge-text,
+#schematicSvg.lod-low .gate-mini-label,
+#schematicSvg.lod-low .block-subtitle {
+  display: none;
+}
+
+.culled {
+  display: none;
+}

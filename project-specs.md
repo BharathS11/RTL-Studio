@@ -1,6 +1,6 @@
 # RTLStudio — Project Overview & Detailed Design Specification
 
-> **Purpose:** Self-contained engineering handoff and architecture specification for any AI agent or developer taking over work on **RTLStudio**. Reading this document provides everything needed to understand the project from its initial release (`0.1.0`) to the current state (`0.8.18`), locate all files, understand dependencies and dataflows, run tests, avoid known pitfalls, and ship new releases.
+> **Purpose:** Self-contained engineering handoff and architecture specification for any AI agent or developer taking over work on **RTLStudio**. Reading this document provides everything needed to understand the project from its initial release (`0.1.0`) to the current state (`0.9.0`), locate all files, understand dependencies and dataflows, run tests, avoid known pitfalls, and ship new releases.
 
 ---
 
@@ -15,23 +15,26 @@
 | **Git Remote** | `https://github.com/fpga2K/RTL-Studio.git` (branch: `main`) |
 | **License** | MIT |
 | **VS Code Engine** | `^1.80.0` |
-| **Current Version** | `0.8.18` |
+| **Current Version** | `0.9.0` |
 | **Runtime npm Dependencies** | **Zero** (no `dependencies` or `node_modules`; pure Node.js built-ins + `vscode` API) |
 | **Extension Dependency** | `lramseyer.vaporview` (for `.fst`, `.vcd`, `.ghw` waveform viewing) |
 
 ### What RTLStudio Does
-RTLStudio is a VS Code HDL IDE extension with interactive block diagrams for **SystemVerilog-2023**, **Verilog-2005**, and **VHDL-2019**:
+RTLStudio is a VS Code HDL IDE extension with interactive block diagrams and FSM visualization for **SystemVerilog-2023**, **Verilog-2005**, and **VHDL-2019**:
 - TextMate syntax highlighting and language configurations for SV, Verilog, and VHDL.
-- Project-wide asynchronous HDL indexing and 13 VS Code language providers (Go to Definition/Declaration/Implementation, Find References, Hover, Document/Workspace Symbols, Document Highlight, Rename, Autocomplete with auto-instantiation snippets, Signature Help, CodeLens, Folding, Formatting).
-- Real-time debounced linting via `slang` (SV/Verilog) and `ghdl -s --std=08 -fsynopsys` (VHDL, project-wide).
-- Interactive landscape RTL and testbench schematics rendered as SVG in a VS Code webview, powered by Yosys (`read_slang` / `-m slang` / `read_verilog -sv` for SV/Verilog, `yosys -m ghdl` for VHDL), standalone `slang --ast-json` and VHDL structural fallbacks for non-synthesizable testbenches, and Graphviz `dot` (`rankdir=LR`).
+- Incremental, project-wide asynchronous HDL indexing and 13 VS Code language providers (Go to Definition/Declaration/Implementation, Find References, Hover, Document/Workspace Symbols, Document Highlight, Rename, Autocomplete with auto-instantiation snippets, Signature Help, CodeLens, Folding, Formatting).
+- Real-time debounced, SHA-256-deduplicated, and cancellable linting via `slang` (SV/Verilog) and `ghdl` (VHDL, configurable language standards, project-wide).
+- Interactive landscape RTL and testbench schematics rendered as SVG in a VS Code webview with `requestAnimationFrame` panning/zooming, zoom Level-of-Detail (LOD), and off-screen viewport culling, powered by Yosys (`read_slang` / `-m slang` / `read_verilog -sv` for SV/Verilog, `yosys -m ghdl` for VHDL), standalone `slang --ast-json` and VHDL structural fallbacks for non-synthesizable testbenches, and Graphviz `dot` (`rankdir=LR`).
+- Persistent SHA-256 content-hashed disk and in-memory LRU caching (`src/artifactCache.js`) for elaborated schematics, gate-level statistics, and FSM layouts across VS Code sessions.
+- Interactive Finite State Machine (FSM) Diagram viewer (`src/fsmExtractor.js`, `media/fsmWebview.js`) for VHDL, Verilog, and SystemVerilog with hover-on-wire transition conditions, an interactive State Transition Table, and bidirectional state/code cross-probing.
+- Design & Gate-Level Statistics panel (ports, nets, cells, sequential flip-flops, combinational gates, estimated 2-input NAND equivalents) integrated into the schematic viewer.
 - Bidirectional source-code cross-probing (see §4.5), hierarchy drill-down with Mouse Back/Forward history, VCC/GND/Constant blocks, IEEE electrical gate symbols, clock/reset net filtering, and SVG export.
 - Dedicated **RTL Studio** Activity Bar sidebar (Projects, Sources & Libraries, Design Hierarchy with top-level selection & search, Watchers, Tasks, Testbenches, Testbenches Output with VaporView waveform launch, and Extension Settings & Configuration).
 - Automated cross-platform OSS CAD Suite + GHDL installer (`scripts/install-deps.sh`, `scripts/install-deps.ps1`, `src/toolchainInstaller.js`) and a built-in GitHub Releases auto-updater (`src/autoUpdater.js`).
 
 ---
 
-## 2. Release Evolution (`0.1.0` to `0.8.5`)
+## 2. Release Evolution (`0.1.0` to `0.9.0`)
 
 - **v0.1.0 — Initial Release:** Yosys `read_slang` RTL schematic viewer with bidirectional source-code cross-probing.
 - **v0.2.0 — Landscape Flow & IEEE Symbols:** Graphviz `dot` (`rankdir=LR`) layout, IEEE gate symbols (`AND`, `OR`, `XOR`/`XNOR`, `NOT`, `BUF`, `MUX`, `DFF`, ALU/comparators), Yosys-style port flags, **Hide clk/rst** toggle.
@@ -45,7 +48,9 @@ RTLStudio is a VS Code HDL IDE extension with interactive block diagrams for **S
 - **v0.8.2 — VHDL Schematic Viewer:** `yosys -m ghdl` elaboration with automatic `GHDL_PREFIX`, split `.ent.vhd`/`.bhv.vhd` entity extraction, case-insensitive graph lookup, `src/vhdlTbRunner.js` structural/testbench fallback, VHDL CodeLens & menus.
 - **v0.8.3 — GitHub Auto-Updater & GHDL Verification:** `src/autoUpdater.js` (24h throttled GitHub Releases checker + VSIX installer), `.github/workflows/release.yml`, GHDL & `yosys -m ghdl` checks in **Verify Setup** and install scripts.
 - **v0.8.4 — Hierarchy Top-Level Selection, Search & `-m slang` Fallback:** Persistent top-level module/entity selection (hides all other roots), Hierarchy search, Yosys `-m slang` and `read_verilog -sv` fallback chain, `scripts/bump.sh` release helper.
-- **v0.8.5 (in local working tree) — Quartus Simulation Testbench Fixes:** `collectProjectFiles()` now discovers HDL sources in Altera/Quartus `submodules/` folders; `resolveSlangBinary()` in `src/slangTbRunner.js` locates standalone `slang` even when `yosysPath` is bare `yosys` (e.g., Homebrew); improved elaboration failure reporting.
+- **v0.8.5–v0.8.26 — Toolchain Polish, Language Standards & Design Statistics:** Quartus `submodules/` discovery, VHDL source back-annotation (`src/hdlSourceIndex.js`), pure toolchain path/arg resolvers (`src/toolPaths.js`, `src/toolArgs.js`), configurable SV/Verilog/VHDL language standards (`src/languageStandards.js`), and the Schematic Design & Gate-Level Statistics panel.
+- **v0.8.27–v0.8.33 — Interactive FSM Diagram Viewer:** Added `src/fsmExtractor.js`, `media/fsmWebview.js`, and `media/fsmWebview.css` for VHDL/Verilog/SystemVerilog FSM extraction and visualization: right-click state variable to view FSM diagram, spaced Graphviz layouts, hover-on-wire transition conditions, interactive resizable State Transition Table with single-transition condition isolation, and bidirectional state-to-code focus.
+- **v0.9.0 — Performance & Caching Architecture:** Added SHA-256 content-hashed persistent disk + in-memory LRU caching (`src/artifactCache.js`) for elaborated schematics, gate statistics, and FSM layouts; incremental `mtimeMs`/`size` + text-identity HDL indexing with `180ms` edit debouncing; SHA-256-deduplicated and in-flight-cancellable `slang`/`ghdl` linting; and webview `requestAnimationFrame` transform coalescing, `.interacting` speed mode, zoom Level-of-Detail (`.lod-low`), and off-screen viewport culling (`.culled`).
 
 ---
 
@@ -60,39 +65,46 @@ All paths below are relative to the repository root (`/Users/manojv/Documents/RT
 | `build_vsix.py` | Zero-npm Python 3 VSIX packager. Reads `package.json` version, generates `[Content_Types].xml` and `extension.vsixmanifest`, zips extension files into `rtl-studio-<version>.vsix`. |
 | `README.md` | Marketplace landing page, feature summary, Requirements (OSS CAD Suite, GHDL, VaporView), quick start, link to `USER_GUIDE.md`. |
 | `USER_GUIDE.md` | End-user guide covering installation, sidebar workflows, schematics, waveforms, and troubleshooting. |
-| `CHANGELOG.md` | Version-by-version release notes (`0.1.0` through `0.8.5`). Must be updated on every edit/patch. |
+| `CHANGELOG.md` | Version-by-version release notes (`0.1.0` through `0.9.0`). Must be updated on every edit/patch. |
 | `project-specs.md` | This file — comprehensive agent handoff and design specification. |
 | `LICENSE` | MIT License. |
 | `language-configuration-sv.json` | Comment, bracket, auto-closing, and indentation rules for SystemVerilog and Verilog. |
 | `language-configuration-vhdl.json` | Comment (`--`), bracket, auto-closing, and V8-safe indentation rules for VHDL. |
 | `.vscodeignore` | Excludes `.git`, `test/`, `*.vsix`, etc. from VSIX packaging. |
+| `.github/workflows/ci.yml` | GitHub Actions CI workflow running unit tests across all pure-JS test suites (`node --test`). |
 | `.github/workflows/release.yml` | GitHub Actions workflow: triggers on `package.json` push to `main`, builds `rtl-studio-<version>.vsix` via `build_vsix.py`, creates/updates GitHub Release `v<version>`. |
 
-### Source Modules (`src/` — 13 CommonJS JavaScript files)
+### Source Modules (`src/` — 20 CommonJS JavaScript files)
 | File | Size | Key Responsibilities |
 | :--- | :---: | :--- |
-| `src/extension.js` | ~43 KB | Activation entry point (`activate` / `deactivate`), immediate command/provider registration, bottom Status Bar progress controller, Schematic Webview panel lifecycle & message passing, source-to-schematic cross-probing, hierarchy drill-down, background indexing/linting/toolchain/update checks. |
-| `src/yosysRunner.js` | ~33 KB | Core schematic elaboration & layout engine: `elaborateToGraph`, `buildGraphModel` (with VCC/GND/Const blocks & case-insensitive lookup), `computeDotLandscapeLayout` (`dot -Tjson0`, `rankdir=LR`), `collectProjectFiles` (incl. Quartus `submodules/`), `collectVhdlProjectFiles` (dependency-ordered), `extractModuleName` (SV/V + VHDL entity/architecture), `buildGhdlEnv` (`GHDL_PREFIX`), `findInstantiatedDut`, `isVhdlFile`. |
-| `src/hdlIndex.js` | ~26 KB | Pure-JS regex + comment-masking parser and workspace indexer for SV-2023, Verilog-2005, and VHDL-2019. Indexes design units (`module`, `interface`, `package`, `program`, `entity`, `architecture`, `component`), ports, parameters/generics, signals, `typedef`/`enum` constants, tasks/functions, and instantiations. Non-blocking chunked `scanDirectoryAsync` (skips `obj_dir*`, `.git`, `node_modules`, etc.). |
+| `src/extension.js` | ~76 KB | Activation entry point (`activate` / `deactivate`), immediate command/provider registration, bottom Status Bar progress controller, Schematic & FSM Webview panel lifecycles & message passing, persistent `ArtifactCache` wiring, debounced document re-indexing (`180ms`), source-to-schematic/FSM cross-probing, hierarchy drill-down, gate stats estimation, background indexing/linting/toolchain/update checks. |
+| `src/fsmExtractor.js` | ~50 KB | Static FSM extractor and Graphviz `dot` layout engine for VHDL, Verilog, and SystemVerilog: state variable/enum/parameter resolution, reset state detection, transition condition & destination parsing, spaced spline layout, and source line anchors for states and transitions. |
+| `src/yosysRunner.js` | ~48 KB | Core schematic elaboration, gate-level statistics, & layout engine: `elaborateToGraph`, `estimateDesignGateStats`, `buildGraphModel` (with VCC/GND/Const blocks & case-insensitive lookup), `computeDotLandscapeLayout` (`dot -Tjson0`, `rankdir=LR`), `collectProjectFiles` (incl. Quartus `submodules/`), `collectVhdlProjectFiles` (dependency-ordered), `extractModuleName` (SV/V + VHDL entity/architecture), `buildGhdlEnv` (`GHDL_PREFIX`), `findInstantiatedDut`, `isVhdlFile`. |
+| `src/hdlIndex.js` | ~30 KB | Pure-JS incremental regex + comment-masking parser and workspace indexer for SV-2023, Verilog-2005, and VHDL-2019. Short-circuits unchanged files via `mtimeMs`/`size` and identical text checks; indexes design units, ports, parameters/generics, signals, `typedef`/`enum` constants, tasks/functions, and instantiations via chunked `scanDirectoryAsync`. |
+| `src/projectManager.js` | ~27 KB | Manages `.rtl-studio.json` workspace configuration: projects, RTL source folders, named HDL libraries (`rtl`, `tb`, `work`, custom), `filelist.f` import/export, persistent `topModule` (`getTopModule`/`setTopModule`), watchers, testbench run results, and `.fst`/`.vcd`/`.ghw` waveform auto-discovery. |
+| `src/toolchainInstaller.js` | ~27 KB | Cross-platform OSS CAD Suite path resolution (`~/oss-cad-suite/bin/yosys` default), auto-detection across common install locations, `checkYosysAvailable`, `checkGhdlAvailable`, interactive folder picker, and automated execution of `scripts/install-deps.sh` / `.ps1`. |
 | `src/slangTbRunner.js` | ~26 KB | Standalone `slang --ast-json` behavioral testbench schematic builder (`elaborateTestbenchWithSlang`, `resolveSlangBinary`). Extracts DUT instances (with `defSrc` for double-click drill-down), SV interfaces/modports, clock generators, stimulus/monitor blocks, and tasks. |
+| `src/sidebarViews.js` | ~26 KB | Implements 7 sidebar view providers (`ProjectsTreeProvider`, `FilesLibrariesTreeProvider`, `WatchersTreeProvider`, `TasksTreeProvider`, `TestbenchesTreeProvider`, `TestbenchOutputTreeProvider`, `ConfigurationWebviewProvider`) and `verifyToolchainSetup` (checks `yosys`, `slang`, `dot`, `ghdl`, `yosys -m ghdl`, VaporView). |
 | `src/hdlLanguageFeatures.js` | ~24 KB | Registers 13 VS Code language providers across SV, Verilog, and VHDL (Definition, Declaration, Implementation, References, Hover, DocumentSymbol, WorkspaceSymbol, DocumentHighlight, Rename, Completion + auto-instantiation snippets + templates, SignatureHelp, CodeLens including `Open Schematic` on modules/interfaces/entities, Folding, Formatting). |
-| `src/sidebarViews.js` | ~23 KB | Implements 7 sidebar view providers (`ProjectsTreeProvider`, `FilesLibrariesTreeProvider`, `WatchersTreeProvider`, `TasksTreeProvider`, `TestbenchesTreeProvider`, `TestbenchOutputTreeProvider`, `ConfigurationWebviewProvider`) and `verifyToolchainSetup` (checks `yosys`, `slang`, `dot`, `ghdl`, `yosys -m ghdl`, VaporView). |
-| `src/projectManager.js` | ~16 KB | Manages `.rtl-studio.json` workspace configuration: projects, RTL source folders, named HDL libraries (`rtl`, `tb`, `work`, custom), `filelist.f` import/export, persistent `topModule` (`getTopModule`/`setTopModule`), watchers, testbench run results, and `.fst`/`.vcd`/`.ghw` waveform auto-discovery. |
 | `src/vhdlTbRunner.js` | ~15 KB | Structural/testbench schematic fallback for non-synthesizable VHDL testbenches (`elaborateVhdlTestbench`). Parses VHDL component/entity `port map` instantiations, processes (clock gen, stimulus, monitor), and signal nets; attaches `defSrc` to DUTs so double-clicking dives into RTL. |
-| `src/settingsStore.js` | ~5 KB | Single source of truth for locations and parameters. Reads/writes the `settings` block of `.rtl-studio.json` (`toolchain`, `parameters`, `test`), merges partial updates without dropping other entries, and normalizes unknown keys. |
-| `src/hdlSourceIndex.js` | ~4 KB | Back-annotation of schematic elements to source lines for designs whose toolchain exports no positions (GHDL). `indexFile()` maps every identifier to a line and records its enclosing process; `HdlSourceIndex.find()` prefers the driving assignment, then the declaration, then an instance label. |
-| `src/toolPaths.js` | ~4 KB | Pure (no `vscode` import) toolchain path resolver shared by the extension and both test suites: `resolveToolPath` / `resolveToolchain` / `toolCandidates` / `buildToolEnv` / `expandHome`. Resolution order is the tool's own `rtlStudio.*Path` setting, then the sibling of `rtlStudio.yosysPath`, then well-known install dirs under the home folder, then `PATH`. No machine-specific absolute path appears in any source file. |
-| `src/toolchainInstaller.js` | ~13 KB | Cross-platform OSS CAD Suite path resolution (`~/oss-cad-suite/bin/yosys` default), auto-detection across common install locations, `checkYosysAvailable`, `checkGhdlAvailable`, interactive folder picker, and automated execution of `scripts/install-deps.sh` / `.ps1`. |
 | `src/autoUpdater.js` | ~11 KB | 24h throttled GitHub update checker (`checkForUpdates`). Queries GitHub Releases API for `fpga2K/RTL-Studio` (with `main` branch `package.json` fallback), downloads `.vsix` asset (or builds from source archive via `build_vsix.py`), and installs it into VS Code with a reload prompt. |
-| `src/hdlHierarchyView.js` | ~6.5 KB | `HdlHierarchyProvider` TreeDataProvider for the **Hierarchy** sidebar view. Computes root design units, supports persistent top-level selection (hides all other roots, expands selected top with green `pass-filled` icon + `(Top)` badge), supports `searchQuery` filtering and `getSearchableUnits()`. |
-| `src/hdlDiagnostics.js` | ~6.5 KB | Debounced real-time linting (`HdlDiagnosticsManager`): runs `slang` for SV/Verilog and `ghdl -s --std=08 -fsynopsys` for VHDL, parses compiler diagnostics into VS Code `DiagnosticCollection` entries, and maps errors/warnings back to exact file lines. |
+| `src/hdlDiagnostics.js` | ~11 KB | Debounced, SHA-256-deduplicated, and cancellable real-time linting (`HdlDiagnosticsManager`): runs `slang` for SV/Verilog and `ghdl` for VHDL, kills superseded in-flight child processes on rapid edits, skips re-linting unchanged inputs (bypassed with `{ force: true }`), and maps errors/warnings to VS Code `DiagnosticCollection` entries. |
+| `src/toolPaths.js` | ~10 KB | Pure (no `vscode` import) toolchain path resolver shared by the extension and test suites: `resolveToolPath` / `resolveToolchain` / `toolCandidates` / `buildToolEnv` / `expandHome`. Resolution order is the tool's own `rtlStudio.*Path` setting, then the sibling of `rtlStudio.yosysPath`, then well-known install dirs under the home folder, then `PATH`. |
+| `src/hdlHierarchyView.js` | ~9 KB | `HdlHierarchyProvider` TreeDataProvider for the **Hierarchy** sidebar view. Computes root design units, supports persistent top-level selection (hides all other roots, expands selected top with green `pass-filled` icon + `(Top)` badge), supports `searchQuery` filtering and `getSearchableUnits()`. |
+| `src/settingsStore.js` | ~8 KB | Single source of truth for locations and parameters. Reads/writes the `settings` block of `.rtl-studio.json` (`toolchain`, `parameters`, `test`), merges partial updates without dropping other entries, and normalizes unknown keys. |
+| `src/languageStandards.js` | ~7 KB | Pure resolver for SystemVerilog, Verilog, and VHDL language standard flags (`--std=...`, `-g2012`, etc.) across `slang`, `yosys`, `ghdl`, and `verilator`. |
+| `src/toolArgs.js` | ~7 KB | Pure shell-style argument tokenizer and flag merger for per-tool compile/simulation CLI arguments configured in settings. |
+| `src/hdlSourceIndex.js` | ~6 KB | Back-annotation of schematic elements to source lines for designs whose toolchain exports no positions (GHDL). `indexFile()` maps every identifier to a line and records its enclosing process; `HdlSourceIndex.find()` prefers the driving assignment, then the declaration, then an instance label. |
+| `src/artifactCache.js` | ~5.5 KB | Pure Node.js persistent content-hashed LRU cache (`ArtifactCache`, 32-entry memory LRU + 64-entry atomic JSON disk LRU under `globalStorageUri/artifact-cache`) and `computeFilesHash` (SHA-256 over file contents + `CACHE_SCHEMA_VERSION` + metadata). |
 | `src/logger.js` | ~1.6 KB | Timestamped `RTL Studio` VS Code Output Channel wrapper (`info`, `warn`, `error`, `cmd`, `raw`). Every CLI invocation (`yosys`, `slang`, `ghdl`, `dot`) is logged here. |
 
 ### Assets, Grammars, Scripts & Tests
 | Path | Purpose |
 | :--- | :--- |
-| `media/webview.js` (~37 KB) | Client-side interactive SVG schematic renderer: IEEE gate symbols, Manhattan orthogonal wire routing, VCC/GND/Constant blocks, pan/zoom, Mouse Back/Forward (`button 3`/`4`), search highlight, `Hide clk/rst` toggle, double-click submodule drill-down, single-click source cross-probe, SVG export. |
-| `media/webview.css` (~9 KB) | Dark-theme styling for the schematic webview toolbar, canvas, tooltips, and error states. |
+| `media/webview.js` (~50 KB) | Client-side interactive SVG schematic renderer: IEEE gate symbols, Manhattan orthogonal wire routing, VCC/GND/Constant blocks, Design & Gate-Level Statistics panel, `requestAnimationFrame` pan/zoom, `.interacting` speed mode, zoom LOD (`.lod-low`), off-screen viewport culling (`.culled`), Mouse Back/Forward (`button 3`/`4`), search highlight, `Hide clk/rst` toggle, double-click submodule drill-down, single-click source cross-probe, SVG export. |
+| `media/webview.css` (~13 KB) | Dark-theme styling for the schematic webview toolbar, canvas, stats panel, `.interacting`/`.lod-low`/`.culled` performance rules, tooltips, and error states. |
+| `media/fsmWebview.js` (~45 KB) | Client-side interactive SVG FSM Diagram viewer: state bubbles, spaced spline transitions, hover-on-wire condition toggle, resizable State Transition Table with single-transition condition isolation, bidirectional state/code focus, `requestAnimationFrame` pan/zoom with `.interacting` speed mode, and SVG export. |
+| `media/fsmWebview.css` (~11 KB) | Dark-theme styling for the FSM webview toolbar, state bubbles, transition pills, resizable State Transition Table, and `.interacting` speed mode. |
 | `media/icon.png`, `icon.svg` | 256x256 Marketplace extension icon and vector source. |
 | `media/sidebar-icon*.svg` | Activity Bar and light/dark title-bar schematic icons. |
 | `syntaxes/systemverilog.tmLanguage.json` | SystemVerilog-2023 TextMate grammar (`source.systemverilog`). |
@@ -183,6 +195,28 @@ If no location can be resolved the extension shows *"No source location recorded
   Real positions are never overwritten, and only VHDL graphs are annotated.
 
 **Limits:** cells GHDL flattens away (VCC/GND constants, and primitives whose connected signals are unnamed) may still have no location — the viewer then reports that no location is recorded. This is a limitation of the GHDL plugin, not of the viewer.
+
+### 4.6 Design & Gate-Level Statistics (`src/yosysRunner.js`, `media/webview.js`)
+- The schematic viewer includes a toggleable **Stats** panel displaying structural counts (top-level ports, nets, submodules, primitives) alongside an on-demand Yosys gate-level estimate (`estimateDesignGateStats`: sequential flip-flops, combinational gates, and estimated 2-input NAND gate equivalents).
+- Gate-level estimation results are cached on disk and in memory via `ArtifactCache` (`namespace: 'gateStats'`) so reopening or switching modules returns immediately when HDL sources have not changed.
+
+### 4.7 Interactive FSM Diagram Viewer (`src/fsmExtractor.js`, `media/fsmWebview.js`)
+- Triggered by selecting any state variable/signal in VHDL, Verilog, or SystemVerilog and choosing **Show FSM Diagram** from the editor context menu.
+- `src/fsmExtractor.js` parses state encodings (`enum`, `localparam`, `parameter`, VHDL enumerated types), detects reset/default states, extracts next-state transition conditions and source locations, and computes a spaced Graphviz `dot` spline layout (cached in `ArtifactCache` under `namespace: 'fsm'`).
+- `media/fsmWebview.js` renders interactive state bubbles and transition wires, offers a **Hover Conditions** mode to hide edge labels until hovering a wire, and provides a resizable **State Transition Table** with filtering. Selecting a state or transition row isolates only that transition's condition pill, focuses the diagram on the state bubble, and jumps the editor to the matching HDL source line.
+
+### 4.8 Performance & Caching Architecture (`0.9.0`)
+1. **Content-Hashed Persistent Artifact Cache (`src/artifactCache.js`):**
+   - `computeFilesHash(files, meta)` computes a SHA-256 digest over `CACHE_SCHEMA_VERSION`, sorted normalized file paths and file contents, `topModule`, active language standards, custom tool args, and resolved tool paths.
+   - `ArtifactCache` combines an in-memory LRU (32 entries) with atomic temp-file-and-rename JSON persistence (64 entries) under `context.globalStorageUri/artifact-cache`. Used by `loadAndRenderModule` (`schematic`), `estimateGateStats` (`gateStats`), and `loadAndRenderFsm` (`fsm`) so reopening schematics, gate stats, or FSM diagrams across VS Code sessions skips Yosys/GHDL/Graphviz execution on cache hits.
+2. **Incremental Indexing & Debounced/Cancellable Linting (`src/hdlIndex.js`, `src/hdlDiagnostics.js`, `src/extension.js`):**
+   - `HdlProjectIndex` skips re-parsing unchanged files via `existing.text === text` in `indexFileText` and `mtimeMs`/`size` checks in `indexFileFromDisk`.
+   - `onDidChangeTextDocument` re-indexing is debounced per file (`180ms` via `changeIndexTimers`) and flushed immediately on save.
+   - `HdlDiagnosticsManager` hashes contributing project files + tool config before invoking `slang`/`ghdl`, skipping duplicate lint runs unless `{ force: true }` is passed (e.g. manual **Lint Project**). Rapid edits cancel superseded in-flight child processes (`child.kill()`) and guard results with a monotonic `runId`. Config or language-standard changes call `diagManager.invalidateCache()`.
+3. **Webview Rendering Optimizations (`media/webview.js`, `media/webview.css`, `media/fsmWebview.js`, `media/fsmWebview.css`):**
+   - Pan/zoom transforms coalesce into a single `requestAnimationFrame` (`scheduleTransform`) instead of mutating the SVG DOM on every pointer/wheel event.
+   - Active pan/zoom gestures toggle `.interacting` (`shape-rendering: optimizeSpeed`, `140ms` idle clear) for smooth frame pacing.
+   - The schematic webview applies zoom Level-of-Detail (`.lod-low` when `scale < 0.30` hides fine pin/port/constant text) and viewport culling (`.culled { display: none; }` for off-screen blocks/ports/nets on schematics with `>= 120` elements, using a `240 / scale` margin and preserving `.selected`/`.connected` items). Export strips `.culled`, `.lod-low`, and `.interacting` so exported SVGs are always complete and crisp.
 
 ---
 

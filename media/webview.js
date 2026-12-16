@@ -44,6 +44,13 @@
   let dragOrigTx = 0;
   let dragOrigTy = 0;
 
+  // Performance: rAF transform coalescing, zoom LOD, and viewport culling
+  const LOD_LOW_SCALE = 0.30;
+  const CULL_THRESHOLD = 120;
+  let transformRaf = 0;
+  let interactingTimer = 0;
+  let renderItems = []; // [{ el, minX, minY, maxX, maxY }]
+
   const OP_GLYPHS = {
     '$eq': '==',
     '$ne': '!=',
@@ -76,8 +83,63 @@
     return node;
   }
 
+  function updateLod() {
+    svg.classList.toggle('lod-low', scale < LOD_LOW_SCALE);
+  }
+
+  function updateViewportCulling() {
+    if (renderItems.length < CULL_THRESHOLD) {
+      for (let i = 0; i < renderItems.length; i++) {
+        renderItems[i].el.classList.remove('culled');
+      }
+      return;
+    }
+    const rect = canvasWrap.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const margin = 240 / Math.max(0.05, scale);
+    const viewMinX = -tx / scale - margin;
+    const viewMinY = -ty / scale - margin;
+    const viewMaxX = (rect.width - tx) / scale + margin;
+    const viewMaxY = (rect.height - ty) / scale + margin;
+    for (let i = 0; i < renderItems.length; i++) {
+      const item = renderItems[i];
+      const cls = item.el.classList;
+      if (cls.contains('selected') || cls.contains('connected')) {
+        cls.remove('culled');
+        continue;
+      }
+      const visible =
+        item.maxX >= viewMinX &&
+        item.minX <= viewMaxX &&
+        item.maxY >= viewMinY &&
+        item.minY <= viewMaxY;
+      cls.toggle('culled', !visible);
+    }
+  }
+
+  function markInteracting() {
+    svg.classList.add('interacting');
+    if (interactingTimer) clearTimeout(interactingTimer);
+    interactingTimer = setTimeout(() => {
+      interactingTimer = 0;
+      svg.classList.remove('interacting');
+      updateViewportCulling();
+    }, 140);
+  }
+
   function applyTransform() {
     viewport.setAttribute('transform', `translate(${tx.toFixed(2)}, ${ty.toFixed(2)}) scale(${scale.toFixed(4)})`);
+    updateLod();
+  }
+
+  function scheduleTransform({ interacting = false } = {}) {
+    if (interacting) markInteracting();
+    if (transformRaf) return;
+    transformRaf = requestAnimationFrame(() => {
+      transformRaf = 0;
+      applyTransform();
+      updateViewportCulling();
+    });
   }
 
   function fitToView() {
@@ -93,6 +155,7 @@
     tx = (rect.width - contentW * scale) / 2;
     ty = (rect.height - contentH * scale) / 2;
     applyTransform();
+    updateViewportCulling();
   }
 
   function focusBounds(bbox) {
@@ -109,6 +172,7 @@
     tx = rect.width / 2 - cx * scale;
     ty = rect.height / 2 - cy * scale;
     applyTransform();
+    updateViewportCulling();
   }
 
   /**
@@ -663,6 +727,7 @@
     currentGraph = graph;
     selectedKind = null;
     selectedId = null;
+    renderItems = [];
     renderBreadcrumbs(breadcrumbs || [graph.moduleName]);
     viewport.innerHTML = '';
 
@@ -717,6 +782,7 @@
         width: Math.max(40, maxX - minX),
         height: Math.max(40, maxY - minY)
       });
+      renderItems.push({ el: g, minX, minY, maxX, maxY });
 
       g.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -745,6 +811,7 @@
       const textX = p.direction === 'output' ? (w + tip) / 2 : (w - tip) / 2;
       const t = el('text', { class: 'port-text', x: textX, y: h / 2 + 3.5, 'text-anchor': 'middle' }, g);
       t.textContent = label;
+      renderItems.push({ el: g, minX: r.x, minY: r.y, maxX: r.x + r.w, maxY: r.y + r.h });
 
       g.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -769,6 +836,7 @@
       el('title', {}, g).textContent = `${b.displayName} : ${b.type}` + (b.isSubmodule ? ' (double-click to open)' : '');
 
       drawBlockShape(b, r, g);
+      renderItems.push({ el: g, minX: r.x, minY: r.y, maxX: r.x + r.w, maxY: r.y + r.h });
 
       g.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -1030,7 +1098,7 @@
     if (!isDragging) return;
     tx = dragOrigTx + (e.clientX - dragStartX);
     ty = dragOrigTy + (e.clientY - dragStartY);
-    applyTransform();
+    scheduleTransform({ interacting: true });
   });
 
   // Mouse Back (button 3) & Forward (button 4) hierarchy navigation
@@ -1083,7 +1151,7 @@
     tx = mx - (mx - tx) * (newScale / scale);
     ty = my - (my - ty) * (newScale / scale);
     scale = newScale;
-    applyTransform();
+    scheduleTransform({ interacting: true });
   }, { passive: false });
 
   // Toolbar actions
@@ -1125,7 +1193,7 @@
     tx = cx - (cx - tx) * (ns / scale);
     ty = cy - (cy - ty) * (ns / scale);
     scale = ns;
-    applyTransform();
+    scheduleTransform();
   });
   document.getElementById('btnZoomOut').addEventListener('click', () => {
     const rect = canvasWrap.getBoundingClientRect();
@@ -1134,7 +1202,7 @@
     tx = cx - (cx - tx) * (ns / scale);
     ty = cy - (cy - ty) * (ns / scale);
     scale = ns;
-    applyTransform();
+    scheduleTransform();
   });
   document.getElementById('btnReload').addEventListener('click', () => {
     vscode.postMessage({ type: 'reload' });
@@ -1142,6 +1210,8 @@
   document.getElementById('btnExport').addEventListener('click', () => {
     if (!layoutState) return;
     const clone = svg.cloneNode(true);
+    clone.classList.remove('lod-low', 'interacting');
+    clone.querySelectorAll('.culled').forEach(n => n.classList.remove('culled'));
     clone.setAttribute('viewBox', `0 0 ${Math.ceil(layoutState.width)} ${Math.ceil(layoutState.height)}`);
     clone.setAttribute('width', String(Math.ceil(layoutState.width)));
     clone.setAttribute('height', String(Math.ceil(layoutState.height)));

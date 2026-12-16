@@ -4,7 +4,8 @@ const vscode = require('vscode');
 const path = require('path');
 const fs = require('fs');
 const { execFile } = require('child_process');
-const { elaborateModule, estimateGateStats, extractModuleName, findInstantiatedDut, isVhdlFile } = require('./yosysRunner');
+const { elaborateModule, estimateGateStats, extractModuleName, findInstantiatedDut, isVhdlFile, collectProjectFiles } = require('./yosysRunner');
+const { ArtifactCache, computeFilesHash } = require('./artifactCache');
 const { extractFsm, detectFsmVariables, computeFsmDotLayout } = require('./fsmExtractor');
 const { HdlProjectIndex, isHdlFile } = require('./hdlIndex');
 const { registerHdlLanguageFeatures } = require('./hdlLanguageFeatures');
@@ -53,9 +54,20 @@ let currentGraph = null;
 let currentTargetFile = null;
 let navHistory = []; // [{ moduleName, targetFile }]
 let navIndex = -1;
-const graphCache = new Map(); // moduleName -> graph (cleared on reload)
+const graphCache = new Map(); // cacheKey -> graph (cleared on reload)
+let artifactCache = null;
 let fsmPanel = null;
 let fsmSession = null; // { filePath, stateVar, language, rankdir }
+
+function getArtifactCache(context) {
+  if (!artifactCache) {
+    const cacheDir = context && context.globalStorageUri && context.globalStorageUri.fsPath
+      ? path.join(context.globalStorageUri.fsPath, 'artifact-cache')
+      : '';
+    artifactCache = new ArtifactCache({ cacheDir });
+  }
+  return artifactCache;
+}
 let sourceViewColumn = vscode.ViewColumn.One;
 let highlightDecoration = null;
 
@@ -441,14 +453,29 @@ function getFsmWebviewHtml(context, webview) {
 </html>`;
 }
 
-async function loadAndRenderFsm(context, filePath, text, stateVar, language, rankdir = 'LR') {
-  const fsm = extractFsm({ text, filePath, stateVar, language });
+async function loadAndRenderFsm(context, filePath, text, stateVar, language, rankdir = 'LR', { bypassCache = false } = {}) {
   const tc = getToolchain();
-  const layout = await computeFsmDotLayout(fsm, {
-    yosysPath: tc.yosys,
-    dotPath: tc.dot,
-    rankdir
+  const cache = getArtifactCache(context);
+  const fsmCacheKey = computeFilesHash({
+    kind: 'fsmLayout',
+    topModule: stateVar || '',
+    inlineText: text || '',
+    extra: { filePath: path.resolve(filePath), language: language || '', rankdir, dotPath: tc.dot || '' }
   });
+  let cached = !bypassCache ? cache.get(fsmCacheKey) : null;
+  let fsm = cached && cached.fsm;
+  let layout = cached && cached.layout;
+  if (!fsm || !layout) {
+    fsm = extractFsm({ text, filePath, stateVar, language });
+    layout = await computeFsmDotLayout(fsm, {
+      yosysPath: tc.yosys,
+      dotPath: tc.dot,
+      rankdir
+    });
+    cache.set(fsmCacheKey, { fsm, layout });
+  } else if (activeLogger) {
+    activeLogger.info(`FSM cache hit for ${fsm.moduleName}.${fsm.stateVar} (${rankdir})`);
+  }
 
   if (!fsmPanel) {
     fsmPanel = vscode.window.createWebviewPanel(
@@ -489,7 +516,7 @@ async function loadAndRenderFsm(context, filePath, text, stateVar, language, ran
         } catch (_) {
           return;
         }
-        await loadAndRenderFsm(context, fsmSession.filePath, freshText, fsmSession.stateVar, fsmSession.language, nextDir);
+        await loadAndRenderFsm(context, fsmSession.filePath, freshText, fsmSession.stateVar, fsmSession.language, nextDir, { bypassCache: msg.type === 'reloadFsm' });
       } else if (msg.type === 'exportFsmSvg' && fsmSession && msg.svgText) {
         const defaultUri = vscode.Uri.file(
           path.join(path.dirname(fsmSession.filePath), `${fsmSession.stateVar}_fsm.svg`)
@@ -733,16 +760,33 @@ async function loadAndRenderModule(context, targetFile, topModule, mode = 'push'
           return;
         }
         try {
-          const gateStats = await estimateGateStats({
-            yosysPath: getYosysPath(),
-            targetFile: currentTargetFile,
+          const standards = activeProjectManager
+            ? activeProjectManager.getEffectiveLanguageStandardsForFile(currentTargetFile)
+            : undefined;
+          const toolArgs = getToolArgs(activeProjectManager);
+          const yosysPath = getYosysPath();
+          const projFiles = collectProjectFiles(currentTargetFile).files;
+          const cache = getArtifactCache(context);
+          const gateCacheKey = computeFilesHash({
+            kind: 'gateStats',
             topModule: reqMod,
-            logger: activeLogger,
-            languageStandards: activeProjectManager
-              ? activeProjectManager.getEffectiveLanguageStandardsForFile(currentTargetFile)
-              : undefined,
-            toolArgs: getToolArgs(activeProjectManager)
+            files: projFiles,
+            extra: { targetFile: path.resolve(currentTargetFile), standards, toolArgs, yosysPath }
           });
+          let gateStats = cache.get(gateCacheKey);
+          if (!gateStats) {
+            gateStats = await estimateGateStats({
+              yosysPath,
+              targetFile: currentTargetFile,
+              topModule: reqMod,
+              logger: activeLogger,
+              languageStandards: standards,
+              toolArgs
+            });
+            cache.set(gateCacheKey, gateStats);
+          } else if (activeLogger) {
+            activeLogger.info(`Gate stats cache hit for ${reqMod}`);
+          }
           if (currentGraph && currentGraph.moduleName === reqMod) {
             currentGraph.gateStats = gateStats;
           }
@@ -769,21 +813,38 @@ async function loadAndRenderModule(context, targetFile, topModule, mode = 'push'
   const modName = topModule || extractModuleName(targetFile);
   currentPanel.title = `RTL: ${modName}`;
 
-  let graph = mode !== 'reload' ? graphCache.get(modName) : null;
+  const standards = activeProjectManager ? activeProjectManager.getEffectiveLanguageStandardsForFile(targetFile) : undefined;
+  const toolArgs = getToolArgs(activeProjectManager);
+  const toolchain = getToolchain();
+  const projFiles = collectProjectFiles(targetFile).files;
+  const cache = getArtifactCache(context);
+  const graphCacheKey = computeFilesHash({
+    kind: 'schematicGraph',
+    topModule: modName,
+    files: projFiles,
+    extra: { targetFile: path.resolve(targetFile), standards, toolArgs, yosysPath: toolchain.yosys, dotPath: toolchain.dot }
+  });
+
+  let graph = mode !== 'reload' ? (graphCache.get(graphCacheKey) || cache.get(graphCacheKey)) : null;
+  if (graph && !graphCache.has(graphCacheKey)) {
+    graphCache.set(graphCacheKey, graph);
+    if (activeLogger) activeLogger.info(`Schematic disk cache hit for ${modName}`);
+  }
   if (!graph) {
     const frontend = isVhdlFile(targetFile) ? 'Yosys + GHDL' : 'Yosys read_slang';
     currentPanel.webview.postMessage({ type: 'loading', message: `Elaborating ${modName} with ${frontend}…` });
     try {
       graph = await elaborateModule({
-        yosysPath: getYosysPath(),
+        yosysPath: toolchain.yosys,
         targetFile,
         topModule: modName,
         logger: activeLogger,
-        toolchain: getToolchain(),
-        languageStandards: activeProjectManager ? activeProjectManager.getEffectiveLanguageStandardsForFile(targetFile) : undefined,
-        toolArgs: getToolArgs(activeProjectManager)
+        toolchain,
+        languageStandards: standards,
+        toolArgs
       });
-      graphCache.set(graph.moduleName, graph);
+      graphCache.set(graphCacheKey, graph);
+      cache.set(graphCacheKey, graph);
     } catch (err) {
       const dut = findInstantiatedDut(targetFile);
       currentPanel.webview.postMessage({
@@ -898,9 +959,10 @@ function activate(context) {
 
   const onLanguageStandardsChanged = (updated) => {
     graphCache.clear();
+    diagManager.invalidateCache();
     logger.info(`Updated project language standards: Verilog=${updated.verilog}, SystemVerilog=${updated.systemVerilog}, VHDL=${updated.vhdl}`);
     if (vscode.window.activeTextEditor) {
-      diagManager.scheduleLint(vscode.window.activeTextEditor.document, 100);
+      diagManager.scheduleLint(vscode.window.activeTextEditor.document, 100, { force: true });
     }
   };
 
@@ -932,20 +994,41 @@ function activate(context) {
     const configSub = vscode.workspace.onDidChangeConfiguration((e) => {
       if (e && e.affectsConfiguration && !e.affectsConfiguration(settingsStore.SETTINGS_SECTION)) return;
       graphCache.clear();
+      diagManager.invalidateCache();
       captureSettingsIntoFile(projectManager);
       configProvider.refresh();
     });
     context.subscriptions.push(configSub);
   }
 
+  // Debounce live keystroke re-indexing per file (180ms) to avoid re-parsing on every character.
+  const changeIndexTimers = new Map();
+  context.subscriptions.push({
+    dispose: () => {
+      for (const t of changeIndexTimers.values()) clearTimeout(t);
+      changeIndexTimers.clear();
+    }
+  });
+
   const onChangeSub = vscode.workspace.onDidChangeTextDocument((e) => {
     const doc = e.document;
     if (doc.uri.scheme === 'file' && isHdlFile(doc.uri.fsPath)) {
-      hdlIndex.indexFileText(doc.uri.fsPath, doc.getText());
+      const key = path.resolve(doc.uri.fsPath);
+      if (changeIndexTimers.has(key)) clearTimeout(changeIndexTimers.get(key));
+      const timer = setTimeout(() => {
+        changeIndexTimers.delete(key);
+        hdlIndex.indexFileText(doc.uri.fsPath, doc.getText());
+      }, 180);
+      changeIndexTimers.set(key, timer);
     }
   });
   const onSaveSub = vscode.workspace.onDidSaveTextDocument((doc) => {
     if (doc.uri.scheme === 'file' && isHdlFile(doc.uri.fsPath)) {
+      const key = path.resolve(doc.uri.fsPath);
+      if (changeIndexTimers.has(key)) {
+        clearTimeout(changeIndexTimers.get(key));
+        changeIndexTimers.delete(key);
+      }
       hdlIndex.indexFileText(doc.uri.fsPath, doc.getText());
       hierarchyProvider.refresh();
       diagManager.scheduleLint(doc, 250);
@@ -1385,12 +1468,12 @@ function activate(context) {
     }),
     vscode.commands.registerCommand('rtlStudio.lintProject', async () => {
       if (vscode.window.activeTextEditor) {
-        diagManager.scheduleLint(vscode.window.activeTextEditor.document, 50);
+        diagManager.scheduleLint(vscode.window.activeTextEditor.document, 50, { force: true });
       } else {
         const files = projectManager.getResolvedLibraryFiles();
         if (files.length && fs.existsSync(files[0].absPath)) {
           const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(files[0].absPath));
-          diagManager.scheduleLint(doc, 50);
+          diagManager.scheduleLint(doc, 50, { force: true });
         }
       }
     }),
