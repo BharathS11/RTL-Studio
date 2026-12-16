@@ -51,6 +51,7 @@
   const labelElsById = new Map();
   const stateElsById = new Map();
   const edgeCentersById = new Map();
+  let hoveredEdgeId = null;
 
   function el(tag, attrs, parent) {
     const node = document.createElementNS(SVG_NS, tag);
@@ -250,15 +251,43 @@
     }
   }
 
+  function clearHover() {
+    if (hoveredEdgeId) {
+      const prevEdge = edgeElsById.get(hoveredEdgeId);
+      const prevLbl = labelElsById.get(hoveredEdgeId);
+      if (prevEdge) prevEdge.classList.remove('hovered');
+      if (prevLbl) prevLbl.classList.remove('hovered');
+      hoveredEdgeId = null;
+    }
+    viewport.querySelectorAll('.hovered').forEach(n => n.classList.remove('hovered'));
+  }
+
   function setEdgeHovered(trId, hovered) {
-    const edgeEl = edgeElsById.get(trId);
-    const labelEl = labelElsById.get(trId);
-    if (edgeEl) edgeEl.classList.toggle('hovered', hovered);
-    if (labelEl) {
-      labelEl.classList.toggle('hovered', hovered);
-      if (hovered && labelEl.parentNode) {
-        labelEl.parentNode.appendChild(labelEl); // elevate on top
+    // While a state or transition is selected, ignore hover on unrelated (dimmed) transitions
+    if (hovered && selectedKind) {
+      const candidateEdge = edgeElsById.get(trId);
+      if (candidateEdge && candidateEdge.classList.contains('dimmed')) return;
+    }
+    if (hovered) {
+      if (hoveredEdgeId && hoveredEdgeId !== trId) {
+        clearHover();
       }
+      hoveredEdgeId = trId;
+      const edgeEl = edgeElsById.get(trId);
+      const labelEl = labelElsById.get(trId);
+      if (edgeEl) edgeEl.classList.add('hovered');
+      if (labelEl) {
+        labelEl.classList.add('hovered');
+        if (labelEl.parentNode && labelEl.parentNode.lastChild !== labelEl) {
+          labelEl.parentNode.appendChild(labelEl);
+        }
+      }
+    } else {
+      const edgeEl = edgeElsById.get(trId);
+      const labelEl = labelElsById.get(trId);
+      if (edgeEl) edgeEl.classList.remove('hovered');
+      if (labelEl) labelEl.classList.remove('hovered');
+      if (hoveredEdgeId === trId) hoveredEdgeId = null;
     }
   }
 
@@ -317,11 +346,12 @@
   }
 
   function clearSelection() {
+    clearHover();
     selectedKind = null;
     selectedId = null;
     svg.classList.remove('has-selection');
-    viewport.querySelectorAll('.selected, .prev-hl, .next-hl, .dimmed, .pulse-focus').forEach(n => {
-      n.classList.remove('selected', 'prev-hl', 'next-hl', 'dimmed', 'pulse-focus');
+    viewport.querySelectorAll('.selected, .prev-hl, .next-hl, .dimmed, .pulse-focus, .hovered').forEach(n => {
+      n.classList.remove('selected', 'prev-hl', 'next-hl', 'dimmed', 'pulse-focus', 'hovered');
     });
     viewport.querySelectorAll('.fsm-edge-path').forEach(p => {
       const base = p.getAttribute('data-base-marker') || 'url(#arrowDefault)';
@@ -579,6 +609,7 @@
     if (dir) rankdir = dir;
     selectedKind = null;
     selectedId = null;
+    hoveredEdgeId = null;
     edgeElsById.clear();
     labelElsById.clear();
     stateElsById.clear();
@@ -980,6 +1011,8 @@
   });
 
   svg.addEventListener('click', () => clearSelection());
+  svg.addEventListener('mouseleave', () => clearHover());
+  if (tableBody) tableBody.addEventListener('mouseleave', () => clearHover());
 
   canvasWrap.addEventListener('wheel', (e) => {
     e.preventDefault();

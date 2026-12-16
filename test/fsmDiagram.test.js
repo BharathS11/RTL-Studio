@@ -209,7 +209,9 @@ test('package.json, extension.js, and FSM webview assets are wired together', ()
   assert.ok(webviewJs.includes('hover-only-labels'));
   assert.ok(webviewJs.includes('has-selection'));
   assert.ok(webviewJs.includes('fsm-table-state-chip'));
+  assert.ok(webviewJs.includes('clearHover'));
   assert.ok(webviewCss.includes('.fsm-state.dead-state'));
   assert.ok(webviewCss.includes('#fsmSvg.hover-only-labels .fsm-edge-label'));
   assert.ok(webviewCss.includes('#fsmSvg.has-selection .fsm-edge-label.dimmed'));
+  assert.ok(!webviewCss.includes('#fsmSvg.has-selection .fsm-edge-label.hovered'));
 });

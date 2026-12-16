@@ -308,14 +308,15 @@ button.active-toggle {
 }
 
 /* When a state or transition is selected, hide all unrelated transition conditions */
-#fsmSvg.has-selection .fsm-edge-label.dimmed {
+#fsmSvg.has-selection .fsm-edge-label.dimmed,
+#fsmSvg.has-selection .fsm-edge-label.dimmed.hovered {
   opacity: 0;
   pointer-events: none;
 }
 
-#fsmSvg.has-selection .fsm-edge-label.hovered {
-  opacity: 1;
-  pointer-events: auto;
+#fsmSvg.has-selection .fsm-edge.dimmed.hovered .fsm-edge-path {
+  stroke: #8ea4c8;
+  stroke-width: 1.7;
 }
 
 .fsm-state.selected .fsm-state-shape {
