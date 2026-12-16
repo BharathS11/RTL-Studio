@@ -26,6 +26,8 @@ const {
   getCompileArgs,
   getSimArgs,
   buildVerilatorCompileArgs,
+  hasDumpfileCall,
+  buildVerilatorWaveHookCode,
   buildGhdlSimArgs
 } = require('./toolArgs');
 const {
@@ -1251,6 +1253,252 @@ function activate(context) {
     }
   });
 
+  const executeTestbench = async (node, { generateWaveform = false } = {}) => {
+    if (!node || !node.file) return;
+    const tbName = node.moduleType || path.basename(node.file);
+    setStatusBusy(generateWaveform ? `Simulating ${tbName} (waveform)…` : `Running testbench ${tbName}…`);
+    const t0 = Date.now();
+    const runExec = (bin, cliArgs, cwd, env) => new Promise((resolve) => {
+      execFile(bin, cliArgs, { cwd, timeout: 60000, env }, (err, stdout, stderr) => {
+        const text = ((stdout || '') + '\n' + (stderr || '')).trim();
+        resolve({ err, text });
+      });
+    });
+    const isBinaryAvailable = (bin) => {
+      if (!bin) return false;
+      if (path.isAbsolute(bin)) return fs.existsSync(bin);
+      return Boolean(toolPaths.findOnPath(bin));
+    };
+    try {
+      const toolchain = getToolchain();
+      const toolEnv = getToolEnv(toolchain);
+      const toolArgs = getToolArgs(projectManager);
+      const allFiles = projectManager.getResolvedLibraryFiles()
+        .filter(f => f.isVhdl === !!node.isVhdl && fs.existsSync(f.absPath))
+        .map(f => f.absPath);
+      if (!allFiles.includes(path.resolve(node.file))) allFiles.push(path.resolve(node.file));
+      const rankFile = (p) => {
+        const b = path.basename(p).toLowerCase();
+        if (b.includes('pkg')) return 0;
+        if (b.includes('_if') || b.includes('interface')) return 1;
+        if (b.startsWith('tb_') || b.includes('_tb')) return 3;
+        return 2;
+      };
+      allFiles.sort((a, b) => rankFile(a) - rankFile(b) || a.localeCompare(b));
+      const standards = projectManager.getEffectiveLanguageStandardsForFile(node.file);
+      const runCwd = projectManager.getSimulationDir(node.file) || primaryRoot || path.dirname(node.file);
+      if (runCwd) fs.mkdirSync(runCwd, { recursive: true });
+      if (generateWaveform) {
+        const archivedWave = projectManager.archivePreviousWaveform(runCwd);
+        if (archivedWave) {
+          logger.info(`Archived previous waveform as ${archivedWave.name}`);
+        }
+      }
+      const simStartMs = Date.now();
+      const logs = [];
+      let failed = false;
+
+      if (node.isVhdl) {
+        const ghdlBin = toolchain.ghdl;
+        const stdFlag = ghdlStdFlag(standards);
+        const libInfo = projectManager.getLibraryForFile(node.file);
+        const workArg = libInfo && libInfo.library && libInfo.library.name
+          ? [`--work=${libInfo.library.name}`]
+          : [];
+        const ghdlCompileExtra = getCompileArgs('ghdl', toolArgs);
+        const ghdlSimExtra = getSimArgs('ghdl', toolArgs);
+        const ghdlEnv = toolEnv;
+
+        const analyzeArgs = ['-a', stdFlag, ...workArg, '-fsynopsys', ...ghdlCompileExtra, ...allFiles];
+        logger.cmd(ghdlBin, analyzeArgs, runCwd);
+        const aRes = await runExec(ghdlBin, analyzeArgs, runCwd, ghdlEnv);
+        if (aRes.text) logs.push(aRes.text);
+        if (aRes.err) {
+          failed = true;
+        } else {
+          const elabArgs = ['-e', stdFlag, ...workArg, '-fsynopsys', ...ghdlCompileExtra, tbName];
+          logger.cmd(ghdlBin, elabArgs, runCwd);
+          const eRes = await runExec(ghdlBin, elabArgs, runCwd, ghdlEnv);
+          if (eRes.text) logs.push(eRes.text);
+          if (eRes.err) {
+            failed = true;
+          } else {
+            setStatusBusy(generateWaveform ? `Simulating ${tbName} (waveform)…` : `Simulating ${tbName}…`);
+            const simArgs = buildGhdlSimArgs({
+              stdFlag,
+              workArg,
+              topModule: tbName,
+              extraSimArgs: ghdlSimExtra,
+              generateWaveform
+            });
+            logger.cmd(ghdlBin, simArgs, runCwd);
+            const rRes = await runExec(ghdlBin, simArgs, runCwd, ghdlEnv);
+            if (rRes.text) logs.push(rRes.text);
+            if (rRes.err) failed = true;
+          }
+        }
+      } else {
+        const slangCompileExtra = getCompileArgs('slang', toolArgs);
+        const verilatorCompileExtra = getCompileArgs('verilator', toolArgs);
+        const verilatorSimExtra = getSimArgs('verilator', toolArgs);
+        const extraVhdlFiles = getActiveProjectVhdlFiles(projectManager);
+        const vhdlStubs = generateVhdlBlackboxStubs({
+          targetFile: node.file,
+          svFiles: allFiles,
+          extraVhdlFiles
+        });
+        try {
+          const hasSlang = isBinaryAvailable(toolchain.slang);
+          const verilatorCandidate = toolPaths.findOnPath('verilator')
+            || (toolchain.yosys && path.isAbsolute(toolchain.yosys)
+              ? path.join(path.dirname(toolchain.yosys), process.platform === 'win32' ? 'verilator.exe' : 'verilator')
+              : '');
+          const hasVerilator = isBinaryAvailable(verilatorCandidate);
+          const verilatorBin = hasVerilator ? verilatorCandidate : 'verilator';
+
+          if (hasSlang) {
+            if (vhdlStubs.stubbedModules.length > 0) {
+              logger.info(`Generated VHDL blackbox stubs for ${vhdlStubs.stubbedModules.join(', ')}`);
+            }
+            const slangInputFiles = vhdlStubs.stubFile ? [...allFiles, vhdlStubs.stubFile] : allFiles;
+            const slangArgs = [
+              ...slangStdArgs(allFiles, standards),
+              '--timescale', '1ns/1ps',
+              '--allow-use-before-declare',
+              ...slangCompileExtra,
+              '--top', tbName,
+              ...slangInputFiles
+            ];
+            logger.cmd(toolchain.slang, slangArgs, runCwd);
+            const sRes = await runExec(toolchain.slang, slangArgs, runCwd, toolEnv);
+            if (sRes.text) logs.push(sRes.text);
+            if (sRes.err) failed = true;
+          }
+
+          if (!failed && !generateWaveform) {
+            if (hasVerilator) {
+              const outDir = path.join(runCwd, 'obj_dir');
+              const vCompileArgs = buildVerilatorCompileArgs({
+                topModule: tbName,
+                files: allFiles,
+                extraCompileArgs: verilatorCompileExtra,
+                outDir
+              });
+              setStatusBusy(`Compiling ${tbName} with Verilator…`);
+              logger.cmd(verilatorBin, vCompileArgs, runCwd);
+              const vcRes = await runExec(verilatorBin, vCompileArgs, runCwd, toolEnv);
+              if (vcRes.text) logs.push(vcRes.text);
+              if (vcRes.err) {
+                failed = true;
+              } else {
+                const simBin = path.join(outDir, `V${tbName}`);
+                if (fs.existsSync(simBin)) {
+                  setStatusBusy(`Simulating ${tbName} with Verilator…`);
+                  logger.cmd(simBin, verilatorSimExtra, runCwd);
+                  const vsRes = await runExec(simBin, verilatorSimExtra, runCwd, toolEnv);
+                  if (vsRes.text) logs.push(vsRes.text);
+                  if (vsRes.err) failed = true;
+                }
+              }
+            } else if (!hasSlang) {
+              logs.push('Neither slang nor verilator was found on PATH.');
+              failed = true;
+            }
+          } else if (!failed && generateWaveform) {
+            if (!hasVerilator) {
+              logs.push('Verilator is required to simulate and generate waveforms for SystemVerilog/Verilog testbenches.');
+              failed = true;
+            } else {
+              const outDir = path.join(runCwd, 'obj_dir');
+              const needsWaveHook = !hasDumpfileCall(allFiles);
+              const userHasTraceFlag = verilatorCompileExtra.some(a =>
+                a === '--trace' || a === '--trace-fst' || a === '--trace-vcd'
+              );
+              const attempts = userHasTraceFlag
+                ? [{ traceFlags: [], waveExt: 'vcd' }]
+                : [
+                    { traceFlags: ['--trace-fst'], waveExt: 'fst' },
+                    { traceFlags: ['--trace'], waveExt: 'vcd' }
+                  ];
+              let compiledOk = false;
+              let lastVcRes = null;
+              for (let i = 0; i < attempts.length; i++) {
+                const { traceFlags, waveExt } = attempts[i];
+                let hookFile = '';
+                try {
+                  const compileFiles = [...allFiles];
+                  if (needsWaveHook) {
+                    hookFile = path.join(require('os').tmpdir(), `rtl_studio_wave_${tbName}_${Date.now()}_${i}.sv`);
+                    fs.writeFileSync(hookFile, buildVerilatorWaveHookCode({
+                      topModule: tbName,
+                      waveFileName: `${tbName}.${waveExt}`
+                    }), 'utf8');
+                    compileFiles.push(hookFile);
+                  }
+                  const vCompileArgs = buildVerilatorCompileArgs({
+                    topModule: tbName,
+                    files: compileFiles,
+                    extraCompileArgs: [...traceFlags, ...verilatorCompileExtra],
+                    outDir
+                  });
+                  setStatusBusy(`Compiling ${tbName} with Verilator (${waveExt.toUpperCase()})…`);
+                  logger.cmd(verilatorBin, vCompileArgs, runCwd);
+                  const vcRes = await runExec(verilatorBin, vCompileArgs, runCwd, toolEnv);
+                  lastVcRes = vcRes;
+                  if (!vcRes.err) {
+                    if (vcRes.text) logs.push(vcRes.text);
+                    compiledOk = true;
+                    break;
+                  }
+                  if (i < attempts.length - 1) {
+                    logger.warn(`Verilator ${traceFlags.join(' ')} failed; falling back to ${attempts[i + 1].traceFlags.join(' ')} (.${attempts[i + 1].waveExt}).`);
+                  }
+                } finally {
+                  if (hookFile) {
+                    try { fs.unlinkSync(hookFile); } catch (_) {}
+                  }
+                }
+              }
+              if (!compiledOk) {
+                if (lastVcRes && lastVcRes.text) logs.push(lastVcRes.text);
+                failed = true;
+              } else {
+                const simBin = path.join(outDir, `V${tbName}`);
+                if (fs.existsSync(simBin)) {
+                  setStatusBusy(`Simulating ${tbName} with Verilator…`);
+                  logger.cmd(simBin, verilatorSimExtra, runCwd);
+                  const vsRes = await runExec(simBin, verilatorSimExtra, runCwd, toolEnv);
+                  if (vsRes.text) logs.push(vsRes.text);
+                  if (vsRes.err) failed = true;
+                } else {
+                  logs.push(`Expected Verilator simulation binary not found: ${simBin}`);
+                  failed = true;
+                }
+              }
+            }
+          }
+        } finally {
+          vhdlStubs.cleanup();
+        }
+      }
+
+      const log = logs.filter(Boolean).join('\n').trim() || 'Clean compile (0 errors, 0 warnings).';
+      const errors = (log.match(/\berror:/gi) || []).length;
+      const warnings = (log.match(/\bwarning:/gi) || []).length;
+      const res = { passed: !failed && errors === 0, errors, warnings, log };
+      const durationMs = Date.now() - t0;
+      if (generateWaveform) {
+        projectManager.recordSimulationWaveforms(runCwd, simStartMs);
+      }
+      projectManager.recordTestbenchResult({ name: tbName, file: node.file, durationMs, ...res });
+      logger.info(`Testbench ${generateWaveform ? 'simulation' : 'check'} ${tbName}: ${res.passed ? 'PASS' : 'FAIL'} in ${durationMs}ms (${res.errors} errors, ${res.warnings} warnings)`);
+      logger.raw(res.log);
+      logger.show(true);
+    } finally {
+      setStatusReady(hdlIndex);
+    }
+  };
+
   // RTL Studio Sidebar & Project/Library/Extension Settings Commands
   const studioCmds = [
     vscode.commands.registerCommand('rtlStudio.showFsmDiagram', async () => {
@@ -1516,152 +1764,10 @@ function activate(context) {
       }
     }),
     vscode.commands.registerCommand('rtlStudio.runTestbench', async (node) => {
-      if (!node || !node.file) return;
-      const tbName = node.moduleType || path.basename(node.file);
-      setStatusBusy(`Compiling testbench ${tbName}…`);
-      const t0 = Date.now();
-      const runExec = (bin, cliArgs, cwd, env) => new Promise((resolve) => {
-        execFile(bin, cliArgs, { cwd, timeout: 60000, env }, (err, stdout, stderr) => {
-          const text = ((stdout || '') + '\n' + (stderr || '')).trim();
-          resolve({ err, text });
-        });
-      });
-      try {
-        const toolchain = getToolchain();
-        const toolEnv = getToolEnv(toolchain);
-        const toolArgs = getToolArgs(projectManager);
-        const allFiles = projectManager.getResolvedLibraryFiles()
-          .filter(f => f.isVhdl === !!node.isVhdl && fs.existsSync(f.absPath))
-          .map(f => f.absPath);
-        if (!allFiles.includes(path.resolve(node.file))) allFiles.push(path.resolve(node.file));
-        const rankFile = (p) => {
-          const b = path.basename(p).toLowerCase();
-          if (b.includes('pkg')) return 0;
-          if (b.includes('_if') || b.includes('interface')) return 1;
-          if (b.startsWith('tb_') || b.includes('_tb')) return 3;
-          return 2;
-        };
-        allFiles.sort((a, b) => rankFile(a) - rankFile(b) || a.localeCompare(b));
-        const standards = projectManager.getEffectiveLanguageStandardsForFile(node.file);
-        const runCwd = projectManager.getSimulationDir(node.file) || primaryRoot || path.dirname(node.file);
-        if (runCwd) fs.mkdirSync(runCwd, { recursive: true });
-        // Preserve the last waveform file as reference (wave_{datetime}.fst) before running
-        const archivedWave = projectManager.archivePreviousWaveform(runCwd);
-        if (archivedWave) {
-          logger.info(`Archived previous waveform as ${archivedWave.name}`);
-        }
-        const simStartMs = Date.now();
-        const logs = [];
-        let failed = false;
-
-        if (node.isVhdl) {
-          const ghdlBin = toolchain.ghdl;
-          const stdFlag = ghdlStdFlag(standards);
-          const libInfo = projectManager.getLibraryForFile(node.file);
-          const workArg = libInfo && libInfo.library && libInfo.library.name
-            ? [`--work=${libInfo.library.name}`]
-            : [];
-          const ghdlCompileExtra = getCompileArgs('ghdl', toolArgs);
-          const ghdlSimExtra = getSimArgs('ghdl', toolArgs);
-          const ghdlEnv = toolEnv;
-
-          // Compile (-a / -e with compile args) and simulate (-r with default --fst=<tb>.fst + sim args)
-          const analyzeArgs = ['-a', stdFlag, ...workArg, '-fsynopsys', ...ghdlCompileExtra, ...allFiles];
-          logger.cmd(ghdlBin, analyzeArgs, runCwd);
-          const aRes = await runExec(ghdlBin, analyzeArgs, runCwd, ghdlEnv);
-          if (aRes.text) logs.push(aRes.text);
-          if (aRes.err) {
-            failed = true;
-          } else {
-            const elabArgs = ['-e', stdFlag, ...workArg, '-fsynopsys', ...ghdlCompileExtra, tbName];
-            logger.cmd(ghdlBin, elabArgs, runCwd);
-            const eRes = await runExec(ghdlBin, elabArgs, runCwd, ghdlEnv);
-            if (eRes.text) logs.push(eRes.text);
-            if (eRes.err) {
-              failed = true;
-            } else {
-              setStatusBusy(`Simulating testbench ${tbName}…`);
-              const simArgs = buildGhdlSimArgs({ stdFlag, workArg, topModule: tbName, extraSimArgs: ghdlSimExtra });
-              logger.cmd(ghdlBin, simArgs, runCwd);
-              const rRes = await runExec(ghdlBin, simArgs, runCwd, ghdlEnv);
-              if (rRes.text) logs.push(rRes.text);
-              if (rRes.err) failed = true;
-            }
-          }
-        } else {
-          const slangCompileExtra = getCompileArgs('slang', toolArgs);
-          const verilatorCompileExtra = getCompileArgs('verilator', toolArgs);
-          const verilatorSimExtra = getSimArgs('verilator', toolArgs);
-          const extraVhdlFiles = getActiveProjectVhdlFiles(projectManager);
-          const vhdlStubs = generateVhdlBlackboxStubs({
-            targetFile: node.file,
-            svFiles: allFiles,
-            extraVhdlFiles
-          });
-          try {
-            if (vhdlStubs.stubbedModules.length > 0) {
-              logger.info(`Generated VHDL blackbox stubs for ${vhdlStubs.stubbedModules.join(', ')}`);
-            }
-            const slangInputFiles = vhdlStubs.stubFile ? [...allFiles, vhdlStubs.stubFile] : allFiles;
-            const slangArgs = [
-              ...slangStdArgs(allFiles, standards),
-              '--timescale', '1ns/1ps',
-              '--allow-use-before-declare',
-              ...slangCompileExtra,
-              '--top', tbName,
-              ...slangInputFiles
-            ];
-            logger.cmd(toolchain.slang, slangArgs, runCwd);
-            const sRes = await runExec(toolchain.slang, slangArgs, runCwd, toolEnv);
-            if (sRes.text) logs.push(sRes.text);
-            if (sRes.err) failed = true;
-
-            // If Verilator compile or simulation args are configured, compile with compile args
-            // and run the generated simulation binary with simulation args separately.
-            if (!failed && (verilatorCompileExtra.length > 0 || verilatorSimExtra.length > 0)) {
-              const verilatorBin = toolPaths.findOnPath('verilator') || 'verilator';
-              const outDir = path.join(runCwd, 'obj_dir');
-              const vCompileArgs = buildVerilatorCompileArgs({
-                topModule: tbName,
-                files: allFiles,
-                extraCompileArgs: verilatorCompileExtra,
-                outDir
-              });
-              setStatusBusy(`Compiling ${tbName} with Verilator…`);
-              logger.cmd(verilatorBin, vCompileArgs, runCwd);
-              const vcRes = await runExec(verilatorBin, vCompileArgs, runCwd, toolEnv);
-              if (vcRes.text) logs.push(vcRes.text);
-              if (vcRes.err) {
-                failed = true;
-              } else {
-                const simBin = path.join(outDir, `V${tbName}`);
-                if (fs.existsSync(simBin)) {
-                  setStatusBusy(`Simulating ${tbName} with Verilator…`);
-                  logger.cmd(simBin, verilatorSimExtra, runCwd);
-                  const vsRes = await runExec(simBin, verilatorSimExtra, runCwd, toolEnv);
-                  if (vsRes.text) logs.push(vsRes.text);
-                  if (vsRes.err) failed = true;
-                }
-              }
-            }
-          } finally {
-            vhdlStubs.cleanup();
-          }
-        }
-
-        const log = logs.filter(Boolean).join('\n').trim() || 'Clean compile (0 errors, 0 warnings).';
-        const errors = (log.match(/\berror:/gi) || []).length;
-        const warnings = (log.match(/\bwarning:/gi) || []).length;
-        const res = { passed: !failed && errors === 0, errors, warnings, log };
-        const durationMs = Date.now() - t0;
-        projectManager.recordSimulationWaveforms(runCwd, simStartMs);
-        projectManager.recordTestbenchResult({ name: tbName, file: node.file, durationMs, ...res });
-        logger.info(`Testbench check ${tbName}: ${res.passed ? 'PASS' : 'FAIL'} in ${durationMs}ms (${res.errors} errors, ${res.warnings} warnings)`);
-        logger.raw(res.log);
-        logger.show(true);
-      } finally {
-        setStatusReady(hdlIndex);
-      }
+      return executeTestbench(node, { generateWaveform: false });
+    }),
+    vscode.commands.registerCommand('rtlStudio.runTestbenchWithWaveform', async (node) => {
+      return executeTestbench(node, { generateWaveform: true });
     }),
     vscode.commands.registerCommand('rtlStudio.cleanSimResults', async () => {
       const simDir = projectManager.getSimulationDir();

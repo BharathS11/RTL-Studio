@@ -69,6 +69,7 @@ test('buildVerilatorCompileArgs and buildGhdlSimArgs construct expected command 
     '--binary',
     '--Mdir', '/tmp/obj_dir',
     '--top-module', 'tb_top',
+    '-Wno-TIMESCALEMOD',
     '--trace-fst',
     '-Wno-WIDTHEXPAND',
     '/tmp/dut.sv',
@@ -93,6 +94,16 @@ test('buildVerilatorCompileArgs and buildGhdlSimArgs construct expected command 
     '-r', '--std=08', '--work=work', '-fsynopsys', 'cpu_tb', '--fst=cpu_tb.fst'
   ]);
 
+  const gSimNoWave = toolArgs.buildGhdlSimArgs({
+    stdFlag: '--std=08',
+    workArg: ['--work=work'],
+    topModule: 'cpu_tb',
+    generateWaveform: false
+  });
+  assert.deepEqual(gSimNoWave, [
+    '-r', '--std=08', '--work=work', '-fsynopsys', 'cpu_tb'
+  ]);
+
   const gSimWithStop = toolArgs.buildGhdlSimArgs({
     stdFlag: '--std=08',
     workArg: ['--work=work'],
@@ -112,6 +123,33 @@ test('buildVerilatorCompileArgs and buildGhdlSimArgs construct expected command 
   assert.deepEqual(gSim, [
     '-r', '--std=08', '--work=work', '-fsynopsys', 'cpu_tb', '--stop-time=5us', '--wave=cpu.ghw'
   ]);
+});
+
+test('buildVerilatorWaveHookCode and hasDumpfileCall handle SV waveform injection cleanly', () => {
+  const hook = toolArgs.buildVerilatorWaveHookCode({
+    topModule: 'counter_down_tb',
+    waveFileName: 'counter_down_tb.fst'
+  });
+  assert.ok(hook.includes('module __rtl_studio_wave_hook;'));
+  assert.ok(hook.includes('$dumpfile("counter_down_tb.fst");'));
+  assert.ok(hook.includes('$dumpvars(0, counter_down_tb);'));
+  assert.ok(hook.includes('bind counter_down_tb __rtl_studio_wave_hook __rtl_wave_inst();'));
+
+  const tmp = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'rtl-dumpcheck-'));
+  try {
+    const noDump = path.join(tmp, 'tb1.sv');
+    const commentedDump = path.join(tmp, 'tb2.sv');
+    const withDump = path.join(tmp, 'tb3.sv');
+    fs.writeFileSync(noDump, 'module tb1; initial $display("hi"); endmodule\n', 'utf8');
+    fs.writeFileSync(commentedDump, 'module tb2;\n// $dumpfile("x.vcd");\nendmodule\n', 'utf8');
+    fs.writeFileSync(withDump, 'module tb3; initial begin $dumpfile("a.vcd"); $dumpvars(0, tb3); end endmodule\n', 'utf8');
+
+    assert.equal(toolArgs.hasDumpfileCall([noDump]), false);
+    assert.equal(toolArgs.hasDumpfileCall([commentedDump]), false);
+    assert.equal(toolArgs.hasDumpfileCall([noDump, withDump]), true);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });
 
 test('package.json declares compile and simulation extra argument settings as Global Settings under rtlStudio.*', () => {

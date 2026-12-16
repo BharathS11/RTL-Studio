@@ -845,6 +845,42 @@ function elaborateModule({ yosysPath, targetFile, topModule, logger, toolchain, 
 
         try {
           const graph = buildGraphModel(rawJson, modName, projectRoot, files, vhdlMode, vhdlStubs.stubOriginMap);
+          const isEmptyGraph = graph.topPorts.length === 0 && graph.blocks.length === 0 && graph.nets.length === 0;
+          if (isEmptyGraph) {
+            if (vhdlMode) {
+              if (logger) logger.info(`Yosys+GHDL produced an empty graph for ${modName}; falling back to VHDL structural/testbench schematic…`);
+              const tbGraph = elaborateVhdlTestbench({
+                targetFile,
+                topModule: modName,
+                files,
+                projectRoot
+              });
+              tbGraph.layout = await computeDotLandscapeLayout(tbGraph, yosysPath, tc.dot);
+              tbGraph.stats = computeFallbackStats(tbGraph, 'vhdl-structural');
+              if (logger) logger.info(`Elaborated VHDL testbench ${modName} in ${Date.now() - t0}ms (${tbGraph.blocks.length} blocks, ${tbGraph.nets.length} nets)`);
+              return resolve(tbGraph);
+            } else {
+              if (logger) logger.info(`Yosys produced an empty graph for portless module/testbench ${modName}; falling back to slang AST testbench schematic…`);
+              const slangPath = toolPaths.resolveToolPath('slang', tc.slang, yosysPath);
+              if (logger) logger.cmd(slangPath, ['--ast-json', '-', '--top', modName, ...getCompileArgs('slang', toolArgs), ...effectiveFiles], projectRoot);
+              const tbGraph = await elaborateTestbenchWithSlang({
+                yosysPath,
+                targetFile,
+                topModule: modName,
+                files,
+                projectRoot,
+                slangPath: tc.slang,
+                languageStandards,
+                toolArgs,
+                stubFile: vhdlStubs.stubFile,
+                stubOriginMap: vhdlStubs.stubOriginMap
+              });
+              tbGraph.layout = await computeDotLandscapeLayout(tbGraph, yosysPath, tc.dot);
+              tbGraph.stats = computeFallbackStats(tbGraph, 'slang-ast');
+              if (logger) logger.info(`Elaborated testbench ${modName} in ${Date.now() - t0}ms (${tbGraph.blocks.length} blocks, ${tbGraph.nets.length} nets)`);
+              return resolve(tbGraph);
+            }
+          }
           graph.layout = await computeDotLandscapeLayout(graph, yosysPath, tc.dot);
           const sourceLabel = vhdlMode ? 'yosys+ghdl' : 'yosys';
           graph.stats = parseYosysStatJson(rawStatJson, graph.moduleName, sourceLabel, 'rtl')

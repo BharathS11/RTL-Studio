@@ -195,19 +195,65 @@ function buildVerilatorCompileArgs({ topModule, files, extraCompileArgs = [], ou
   if (topModule && !extra.some(a => a === '--top-module' || a === '--top' || a.startsWith('--top-module='))) {
     args.push('--top-module', topModule);
   }
+  if (!extra.some(a => a.includes('TIMESCALEMOD'))) {
+    args.push('-Wno-TIMESCALEMOD');
+  }
   args.push(...extra, ...(files || []));
   return args;
 }
 
 /**
- * Build GHDL simulation (`ghdl -r`) arguments (separate from compile args).
- * Automatically outputs `--fst=<topModule>.fst` unless the user already
- * specified a waveform dump flag (`--fst=`, `--vcd=`, `--vcdgz=`, `--wave=`).
+ * Scan HDL source files to check whether any file already invokes `$dumpfile(...)`.
  *
- * @param {{ stdFlag: string, workArg?: string[], topModule: string, extraSimArgs?: string[] }} opts
+ * @param {string[]} files
+ * @returns {boolean}
+ */
+function hasDumpfileCall(files) {
+  const fs = require('fs');
+  for (const f of files || []) {
+    try {
+      if (!f || !fs.existsSync(f)) continue;
+      const text = fs.readFileSync(f, 'utf8');
+      const stripped = text.replace(/\/\/.*$/gm, '');
+      if (/\$dumpfile\s*\(/.test(stripped)) return true;
+    } catch (_) {}
+  }
+  return false;
+}
+
+/**
+ * Generate a temporary SystemVerilog `bind` module that injects `$dumpfile` and
+ * `$dumpvars(0, <topModule>)` into a testbench without modifying user source files.
+ *
+ * @param {{ topModule: string, waveFileName: string }} opts
+ * @returns {string}
+ */
+function buildVerilatorWaveHookCode({ topModule, waveFileName }) {
+  const safeTop = String(topModule || '').replace(/[^A-Za-z0-9_$]/g, '');
+  const safeWave = String(waveFileName || `${safeTop || 'wave'}.vcd`).replace(/\\/g, '/').replace(/"/g, '\\"');
+  return [
+    '`timescale 1ns/1ps',
+    'module __rtl_studio_wave_hook;',
+    '  initial begin',
+    `    $dumpfile("${safeWave}");`,
+    `    $dumpvars(0, ${safeTop});`,
+    '  end',
+    'endmodule',
+    `bind ${safeTop} __rtl_studio_wave_hook __rtl_wave_inst();`,
+    ''
+  ].join('\n');
+}
+
+/**
+ * Build GHDL simulation (`ghdl -r`) arguments (separate from compile args).
+ * Automatically outputs `--fst=<topModule>.fst` when `generateWaveform` is true
+ * unless the user already specified a waveform dump flag (`--fst=`, `--vcd=`,
+ * `--vcdgz=`, `--wave=`).
+ *
+ * @param {{ stdFlag: string, workArg?: string[], topModule: string, extraSimArgs?: string[], generateWaveform?: boolean }} opts
  * @returns {string[]}
  */
-function buildGhdlSimArgs({ stdFlag, workArg = [], topModule, extraSimArgs = [] }) {
+function buildGhdlSimArgs({ stdFlag, workArg = [], topModule, extraSimArgs = [], generateWaveform = true }) {
   const extra = splitArgs(extraSimArgs);
   const hasWaveFlag = extra.some(a =>
     a.startsWith('--fst=') ||
@@ -215,7 +261,7 @@ function buildGhdlSimArgs({ stdFlag, workArg = [], topModule, extraSimArgs = [] 
     a.startsWith('--vcdgz=') ||
     a.startsWith('--wave=')
   );
-  const defaultWave = (!hasWaveFlag && topModule) ? [`--fst=${topModule}.fst`] : [];
+  const defaultWave = (generateWaveform && !hasWaveFlag && topModule) ? [`--fst=${topModule}.fst`] : [];
   return [
     '-r',
     stdFlag,
@@ -237,5 +283,7 @@ module.exports = {
   getSimArgs,
   formatYosysScriptArgs,
   buildVerilatorCompileArgs,
+  hasDumpfileCall,
+  buildVerilatorWaveHookCode,
   buildGhdlSimArgs
 };

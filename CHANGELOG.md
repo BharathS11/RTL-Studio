@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.4 — Testbench Schematics, Console vs. Waveform Simulation & Auto-Trace Hook
+- **Blank Schematic Fix for Portless Testbenches (`src/yosysRunner.js`):** When Yosys `read_slang` / `yosys -m ghdl` succeeds with an empty graph (`topPorts: []`, `blocks: []`, `nets: []`) on portless behavioral testbenches (such as `counter_down_tb.sv` and `counter_up_tb.sv`), `elaborateModule()` now automatically falls back to `elaborateTestbenchWithSlang()` (SV/Verilog) or `elaborateVhdlTestbench()` (VHDL) so DUT instances, clock generators, stimulus blocks, and nets render immediately.
+- **Separate Console Output vs. Waveform Simulation Buttons (`package.json`, `src/extension.js`, `media/play-waveform-{light,dark}.svg`):**
+  - **Run Testbench (Console Output)** (regular play icon `▶`): runs Verilator simulation for `$display` console output without generating waveform files (falling back to `slang` if Verilator is not installed; for VHDL, runs `ghdl -r` without `--fst=...`).
+  - **Run Simulation & Generate Waveform** (play-with-waveform icon): runs full simulation and generates waveforms, archiving the previous waveform (`wave_{datetime}.fst`/`.vcd`) and updating **Testbenches - Output**.
+- **Automatic Verilator Waveform Hook & Format Fallback (`src/toolArgs.js`, `src/extension.js`):** When an SV/Verilog testbench has no `$dumpfile`/`$dumpvars` call, RTLStudio injects a temporary SystemVerilog `bind` module (`__rtl_studio_wave_hook`) to dump all signals without modifying user source files, adds `-Wno-TIMESCALEMOD` for mixed-timescale designs, and automatically tries `--trace-fst` (`.fst`) with fallback to `--trace` (`.vcd`) if `lz4` is unavailable.
+- **Tests:** Updated `test/toolArgs.test.js` and added `test/testbenchSimAndWaveform.test.js` covering the two-button UI wiring, empty-graph schematic fallback, and live Verilator console-only vs. waveform-enabled runs on `counter_down_tb` and `counter_up_tb`.
+
 ## 0.9.3 — Automatic VHDL Blackbox Stubs for Mixed-Language Verilog/SV Projects
 - **Mixed-Language VHDL Blackbox Stub Generator (`src/vhdlStubGen.js`):** Automatically parses VHDL entities, generics, ports, and dependent package integer constants (e.g. `C_DBUS_WIDTH-1 downto 0`) and generates temporary Verilog-2001/SV `(* blackbox *)` module stubs whenever a `.v`/`.sv` file instantiates VHDL entities from the project. Matches module, generic, and port names case-insensitively across the Verilog↔VHDL boundary and cleans up temporary stub files automatically.
 - **Integrated Across Linting, Schematics & Testbench Checks (`src/hdlDiagnostics.js`, `src/yosysRunner.js`, `src/slangTbRunner.js`, `src/extension.js`):**

@@ -2,7 +2,7 @@
   "name": "rtl-studio",
   "displayName": "RTLStudio",
   "description": "VHDL-2019, Verilog-2005, and SystemVerilog-2023 syntax highlighting, code navigation, real-time slang/ghdl linting, design hierarchy, and interactive RTL/testbench diagrams.",
-  "version": "0.9.3",
+  "version": "0.9.4",
   "publisher": "2siliconai",
   "repository": {
     "type": "git",
@@ -272,8 +272,16 @@
       },
       {
         "command": "rtlStudio.runTestbench",
-        "title": "Compile / Run Testbench Check",
+        "title": "Run Testbench (Console Output)",
         "icon": "$(play)"
+      },
+      {
+        "command": "rtlStudio.runTestbenchWithWaveform",
+        "title": "Run Simulation & Generate Waveform",
+        "icon": {
+          "light": "media/play-waveform-light.svg",
+          "dark": "media/play-waveform-dark.svg"
+        }
       },
       {
         "command": "rtlStudio.exportSettings",
@@ -460,9 +468,14 @@
           "group": "inline@1"
         },
         {
-          "command": "rtlSchematic.openHierarchyItemSchematic",
+          "command": "rtlStudio.runTestbenchWithWaveform",
           "when": "view == rtlStudio.testbenchesView && viewItem == hdlTestbench",
           "group": "inline@2"
+        },
+        {
+          "command": "rtlSchematic.openHierarchyItemSchematic",
+          "when": "view == rtlStudio.testbenchesView && viewItem == hdlTestbench",
+          "group": "inline@3"
         },
         {
           "command": "rtlStudio.viewWaveform",
