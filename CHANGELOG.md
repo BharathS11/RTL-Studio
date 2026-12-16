@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.9.6 — Re-index HDL Workspace Clears & Rebuilds Schematic Cache
+- **Clear & Rebuild Schematic Cache on Re-index (`src/extension.js`):** Selecting **Tasks → Re-index HDL Workspace** (`rtlSchematic.refreshHierarchy`) now clears both the in-memory `graphCache` and persistent disk `artifactCache`, invalidates lint caches, re-indexes the HDL workspace, and rebuilds the schematic cache for the active project's top-level modules (and refreshes any currently open schematic panel).
+
 ## 0.9.5 — Schematic Disk-Cache Invalidation for Portless Testbenches & `slang` PATH Fallback
 - **Invalidate Stale Empty Schematic Cache (`src/extension.js`):** Bumped the schematic disk-cache key (`schemaVersion: 2`) and added an `isEmptyGraph` guard so previously cached empty graphs from older versions (`topPorts: []`, `blocks: []`, `nets: []`) are never served or re-cached.
 - **`slang` PATH Fallback (`src/slangTbRunner.js`):** `resolveSlangBinary()` now falls back to `toolPaths.findOnPath('slang')` if `slang` is on `PATH` outside the configured `yosys` sibling directory.

@@ -647,6 +647,31 @@ function getWebviewHtml(context, webview) {
 </html>`;
 }
 
+function isEmptySchematicGraph(g) {
+  return Boolean(
+    g && Array.isArray(g.topPorts) && g.topPorts.length === 0 &&
+    Array.isArray(g.blocks) && g.blocks.length === 0 &&
+    Array.isArray(g.nets) && g.nets.length === 0
+  );
+}
+
+function computeSchematicCacheKey({ targetFile, modName, standards, toolArgs, toolchain, extraVhdlFiles = [] }) {
+  const projFiles = collectProjectFiles(targetFile).files;
+  return computeFilesHash({
+    kind: 'schematicGraph',
+    topModule: modName,
+    files: [...projFiles, ...extraVhdlFiles],
+    extra: {
+      schemaVersion: 2,
+      targetFile: path.resolve(targetFile),
+      standards,
+      toolArgs,
+      yosysPath: toolchain.yosys,
+      dotPath: toolchain.dot
+    }
+  });
+}
+
 async function loadAndRenderModule(context, targetFile, topModule, mode = 'push') {
   if (!currentPanel) {
     currentPanel = vscode.window.createWebviewPanel(
@@ -843,25 +868,21 @@ async function loadAndRenderModule(context, targetFile, topModule, mode = 'push'
   const standards = activeProjectManager ? activeProjectManager.getEffectiveLanguageStandardsForFile(targetFile) : undefined;
   const toolArgs = getToolArgs(activeProjectManager);
   const toolchain = getToolchain();
-  const projFiles = collectProjectFiles(targetFile).files;
   const extraVhdlFiles = !isVhdlFile(targetFile)
     ? getActiveProjectVhdlFiles(activeProjectManager)
     : [];
   const cache = getArtifactCache(context);
-  const isEmptyGraph = (g) => Boolean(
-    g && Array.isArray(g.topPorts) && g.topPorts.length === 0 &&
-    Array.isArray(g.blocks) && g.blocks.length === 0 &&
-    Array.isArray(g.nets) && g.nets.length === 0
-  );
-  const graphCacheKey = computeFilesHash({
-    kind: 'schematicGraph',
-    topModule: modName,
-    files: [...projFiles, ...extraVhdlFiles],
-    extra: { schemaVersion: 2, targetFile: path.resolve(targetFile), standards, toolArgs, yosysPath: toolchain.yosys, dotPath: toolchain.dot }
+  const graphCacheKey = computeSchematicCacheKey({
+    targetFile,
+    modName,
+    standards,
+    toolArgs,
+    toolchain,
+    extraVhdlFiles
   });
 
   let cachedGraph = mode !== 'reload' ? (graphCache.get(graphCacheKey) || cache.get(graphCacheKey)) : null;
-  if (isEmptyGraph(cachedGraph)) cachedGraph = null;
+  if (isEmptySchematicGraph(cachedGraph)) cachedGraph = null;
   let graph = cachedGraph;
   if (graph && !graphCache.has(graphCacheKey)) {
     graphCache.set(graphCacheKey, graph);
@@ -881,7 +902,7 @@ async function loadAndRenderModule(context, targetFile, topModule, mode = 'push'
         toolArgs,
         extraVhdlFiles
       });
-      if (!isEmptyGraph(graph)) {
+      if (!isEmptySchematicGraph(graph)) {
         graphCache.set(graphCacheKey, graph);
         cache.set(graphCacheKey, graph);
       }
@@ -1117,8 +1138,93 @@ function activate(context) {
     }
   };
 
+  const rebuildSchematicCache = async () => {
+    const cache = getArtifactCache(context);
+    graphCache.clear();
+    cache.clear();
+    diagManager.invalidateCache();
+    logger.info('Cleared in-memory and disk schematic caches.');
+
+    const units = typeof hierarchyProvider.getSearchableUnits === 'function'
+      ? hierarchyProvider.getSearchableUnits()
+      : [];
+    const selectedTop = typeof hierarchyProvider.getTopModule === 'function'
+      ? hierarchyProvider.getTopModule()
+      : '';
+    let targets = [];
+    if (selectedTop) {
+      const match = units.find(u => u.name && u.name.toLowerCase() === selectedTop.toLowerCase() && u.file);
+      if (match) targets.push({ moduleName: match.name, file: match.file });
+    }
+    if (targets.length === 0) {
+      const roots = units.filter(u => u.isRoot && u.file);
+      targets = roots.map(u => ({ moduleName: u.name, file: u.file }));
+    }
+    if (currentPanel && currentTargetFile && currentGraph) {
+      const openMod = currentGraph.moduleName;
+      if (!targets.some(t => t.moduleName === openMod && path.resolve(t.file) === path.resolve(currentTargetFile))) {
+        targets.unshift({ moduleName: openMod, file: currentTargetFile });
+      }
+    }
+
+    if (targets.length === 0) return;
+
+    setStatusBusy(`Rebuilding schematic cache (0/${targets.length})…`);
+    let built = 0;
+    try {
+      const toolchain = getToolchain();
+      const toolArgs = getToolArgs(projectManager);
+      const extraVhdlFiles = getActiveProjectVhdlFiles(projectManager);
+      for (let i = 0; i < targets.length; i++) {
+        const { moduleName, file } = targets[i];
+        if (!file || !fs.existsSync(file)) continue;
+        if (statusBarItem) {
+          statusBarItem.text = `$(sync~spin) RTL Studio: Rebuilding schematic cache (${i + 1}/${targets.length})…`;
+        }
+        try {
+          const standards = projectManager.getEffectiveLanguageStandardsForFile(file);
+          const vhFiles = !isVhdlFile(file) ? extraVhdlFiles : [];
+          const key = computeSchematicCacheKey({
+            targetFile: file,
+            modName: moduleName,
+            standards,
+            toolArgs,
+            toolchain,
+            extraVhdlFiles: vhFiles
+          });
+          const g = await elaborateModule({
+            yosysPath: toolchain.yosys,
+            targetFile: file,
+            topModule: moduleName,
+            logger,
+            toolchain,
+            languageStandards: standards,
+            toolArgs,
+            extraVhdlFiles: vhFiles
+          });
+          if (!isEmptySchematicGraph(g)) {
+            graphCache.set(key, g);
+            cache.set(key, g);
+            built++;
+          }
+        } catch (err) {
+          logger.warn(`Schematic cache rebuild skipped ${moduleName}: ${err && err.message ? err.message.split('\n')[0] : err}`);
+        }
+      }
+      if (currentPanel && currentTargetFile && currentGraph) {
+        try {
+          await loadAndRenderModule(context, currentTargetFile, currentGraph.moduleName, 'navigate');
+        } catch (_) {}
+      }
+      logger.info(`Rebuilt schematic cache for ${built}/${targets.length} top-level module(s).`);
+    } finally {
+      setStatusReady(hdlIndex);
+    }
+  };
+
   const refreshHierCmd = vscode.commands.registerCommand('rtlSchematic.refreshHierarchy', async () => {
     await runBackgroundIndex();
+    await rebuildSchematicCache();
   });
 
   const setHierTopCmd = vscode.commands.registerCommand('rtlSchematic.setHierarchyTop', (node) => {
