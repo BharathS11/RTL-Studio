@@ -12,6 +12,21 @@ const {
 } = require('./languageStandards');
 
 const CONFIG_FILENAME = '.rtl-studio.json';
+const MAX_WAVEFORM_HISTORY = 3;
+const WAVE_EXTS = new Set(['.fst', '.vcd', '.ghw']);
+
+function formatWaveTimestamp(date = new Date()) {
+  const pad = (n) => String(n).padStart(2, '0');
+  return (
+    date.getFullYear() +
+    pad(date.getMonth() + 1) +
+    pad(date.getDate()) +
+    '_' +
+    pad(date.getHours()) +
+    pad(date.getMinutes()) +
+    pad(date.getSeconds())
+  );
+}
 
 function toPosixRel(rootDir, filePath) {
   const abs = path.resolve(filePath);
@@ -114,6 +129,22 @@ class RtlProjectManager {
     return this.workspaceRoot ? path.join(this.workspaceRoot, CONFIG_FILENAME) : '';
   }
 
+  _ensureProjectMenus(proj) {
+    if (!proj) return null;
+    if (!Array.isArray(proj.testbenches)) proj.testbenches = [];
+    if (!Array.isArray(proj.tbResults)) proj.tbResults = [];
+    if (!Array.isArray(proj.waveformHistory)) proj.waveformHistory = [];
+    if (proj.waveformHistory.length > MAX_WAVEFORM_HISTORY) {
+      proj.waveformHistory = proj.waveformHistory.slice(0, MAX_WAVEFORM_HISTORY);
+    }
+    return proj;
+  }
+
+  _syncActiveTbResults() {
+    const proj = this._ensureProjectMenus(this.getActiveProject());
+    this.tbResults = proj ? proj.tbResults : [];
+  }
+
   initialize() {
     const cfgPath = this.getConfigPath();
     if (cfgPath && fs.existsSync(cfgPath)) {
@@ -122,9 +153,10 @@ class RtlProjectManager {
         // The settings block is authoritative even when no project has been configured yet.
         this._settings = settingsStore.normalizeSettings(data.settings);
         if (Array.isArray(data.projects) && data.projects.length > 0) {
-          this.projects = data.projects;
+          this.projects = data.projects.map(p => this._ensureProjectMenus(p));
           this.activeProjectName = data.activeProject || data.projects[0].name;
           this.watchers = Array.isArray(data.watchers) ? data.watchers : [];
+          this._syncActiveTbResults();
           this._emit();
           return;
         }
@@ -135,16 +167,20 @@ class RtlProjectManager {
     if (this.workspaceRoot && fs.existsSync(this.workspaceRoot)) {
       const projName = path.basename(this.workspaceRoot);
       const discovered = this._discoverWorkspaceLayout(this.workspaceRoot);
-      this.projects = [{
+      this.projects = [this._ensureProjectMenus({
         name: projName,
         type: 'Generic Project',
         topModule: '',
         languageStandards: normalizeLanguageStandards(),
         sourceFolders: discovered.sourceFolders,
-        libraries: discovered.libraries
-      }];
+        libraries: discovered.libraries,
+        testbenches: [],
+        tbResults: [],
+        waveformHistory: []
+      })];
       this.activeProjectName = projName;
       this.watchers = discovered.watchers;
+      this._syncActiveTbResults();
       this._emit();
     }
   }
@@ -381,33 +417,63 @@ class RtlProjectManager {
     return base;
   }
 
-  addProject(name, type = 'Generic Project') {
+  /**
+   * Snapshot the active project's Testbenches and Testbenches - Output menu state
+   * into its project entry in `.rtl-studio.json`.
+   */
+  saveActiveProjectMenus(hdlIndex = null) {
+    const proj = this._ensureProjectMenus(this.getActiveProject());
+    if (!proj) return;
+    if (hdlIndex) {
+      proj.testbenches = this.getTestbenchEntries(hdlIndex);
+    }
+    proj.waveformHistory = this.getWaveformHistory().slice(0, MAX_WAVEFORM_HISTORY);
+    this._syncActiveTbResults();
+    this.save();
+  }
+
+  addProject(name, type = 'Generic Project', hdlIndex = null) {
     const clean = (name || '').trim();
     if (!clean) return null;
+    // Persist the outgoing project's Testbenches and Outputs menus before switching
+    const prev = this.getActiveProject();
+    if (prev && prev.name !== clean) {
+      this.saveActiveProjectMenus(hdlIndex);
+    }
     if (this.projects.some(p => p.name === clean)) {
       this.activeProjectName = clean;
+      this._syncActiveTbResults();
       this.save();
       this._emit();
       return this.getActiveProject();
     }
-    const proj = {
+    const proj = this._ensureProjectMenus({
       name: clean,
       type,
       topModule: '',
       languageStandards: normalizeLanguageStandards(),
       sourceFolders: [],
-      libraries: []
-    };
+      libraries: [],
+      testbenches: [],
+      tbResults: [],
+      waveformHistory: []
+    });
     this.projects.push(proj);
     this.activeProjectName = clean;
+    this._syncActiveTbResults();
     this.save();
     this._emit();
     return proj;
   }
 
-  setActiveProject(name) {
+  setActiveProject(name, hdlIndex = null) {
     if (this.projects.some(p => p.name === name)) {
+      const prev = this.getActiveProject();
+      if (prev && prev.name !== name) {
+        this.saveActiveProjectMenus(hdlIndex);
+      }
       this.activeProjectName = name;
+      this._syncActiveTbResults();
       this.save();
       this._emit();
     }
@@ -418,6 +484,7 @@ class RtlProjectManager {
     if (this.activeProjectName === name) {
       this.activeProjectName = this.projects[0] ? this.projects[0].name : '';
     }
+    this._syncActiveTbResults();
     this.save();
     this._emit();
   }
@@ -684,16 +751,35 @@ class RtlProjectManager {
     return projRoot ? path.join(projRoot, 'sim', 'work') : '';
   }
 
+  /** True if the active project has any configured source folders or library files. */
+  hasConfiguredSources(proj = this.getActiveProject()) {
+    if (!proj) return false;
+    if (Array.isArray(proj.sourceFolders) && proj.sourceFolders.length > 0) return true;
+    if (Array.isArray(proj.libraries) && proj.libraries.some(l => Array.isArray(l.files) && l.files.length > 0)) return true;
+    return false;
+  }
+
+  /** True if `filePath` belongs to the active project's source folders or libraries. */
+  isFileInActiveProject(filePath) {
+    if (!filePath) return false;
+    return this.isFileInProjectSourceFolders(filePath) || this.isFileInProjectLibraries(filePath);
+  }
+
   getTestbenchEntries(hdlIndex) {
+    const proj = this._ensureProjectMenus(this.getActiveProject());
+    if (!proj || !this.hasConfiguredSources(proj)) {
+      return [];
+    }
     const entries = [];
     const seen = new Set();
 
-    // 1. Check indexed symbols for tb_* or *_tb modules/entities
+    // 1. Check indexed symbols strictly belonging to the ACTIVE project
     if (hdlIndex) {
       for (const s of hdlIndex.getAllSymbols()) {
         if (s.kind !== 'module' && s.kind !== 'entity') continue;
+        if (!s.file || !this.isFileInActiveProject(s.file)) continue;
         const lower = s.name.toLowerCase();
-        const inTbDir = s.file && /(?:^|[/\\])tb(?:[/\\]|$)/i.test(s.file);
+        const inTbDir = /(?:^|[/\\])tb(?:[/\\]|$)/i.test(s.file);
         if (lower.startsWith('tb_') || lower.endsWith('_tb') || lower.includes('testbench') || inTbDir) {
           if (!seen.has(s.name)) {
             seen.add(s.name);
@@ -708,9 +794,9 @@ class RtlProjectManager {
       }
     }
 
-    // 2. Fallback: check `tb` library files
+    // 2. Check active project's `tb` library files or tb_* / *_tb library files
     for (const f of this.getResolvedLibraryFiles()) {
-      if (f.library.toLowerCase() === 'tb' || /^tb_|_tb\./i.test(path.basename(f.absPath))) {
+      if (f.library.toLowerCase() === 'tb' || /^tb_|_tb\.|testbench/i.test(path.basename(f.absPath))) {
         const base = path.basename(f.absPath, path.extname(f.absPath));
         if (!seen.has(base)) {
           seen.add(base);
@@ -724,21 +810,64 @@ class RtlProjectManager {
       }
     }
 
+    // 3. Fallback: scan active project's RTL source folders for tb_* / *_tb files not yet indexed
+    for (const absFile of this.getProjectSourceFiles()) {
+      const base = path.basename(absFile, path.extname(absFile));
+      const inTbDir = /(?:^|[/\\])tb(?:[/\\]|$)/i.test(absFile);
+      if (/^tb_|_tb$|testbench/i.test(base) || inTbDir) {
+        if (!seen.has(base) && !entries.some(e => path.resolve(e.file) === path.resolve(absFile))) {
+          seen.add(base);
+          entries.push({
+            name: base,
+            file: absFile,
+            line: 0,
+            isVhdl: isVhdlFile(absFile)
+          });
+        }
+      }
+    }
+
+    proj.testbenches = entries;
     return entries;
   }
 
+  _makeWaveEntry(absPath) {
+    const abs = path.resolve(absPath);
+    let mtimeMs = 0;
+    let size = 0;
+    try {
+      const st = fs.statSync(abs);
+      mtimeMs = st.mtimeMs;
+      size = st.size;
+    } catch (_) {}
+    return {
+      name: path.basename(abs),
+      ext: path.extname(abs).toLowerCase(),
+      relPath: toPosixRel(this.workspaceRoot, abs),
+      absPath: abs,
+      mtimeMs,
+      size
+    };
+  }
+
   /**
-   * Discover waveform dump files (.fst prioritized, then .vcd / .ghw) in the active
-   * project's simulation directory, project root, and workspace, sorted by recency.
+   * Discover waveform dump files (.fst, .vcd, .ghw) strictly inside the ACTIVE
+   * project's simulation directory and project root, sorted by recency (newest first).
    */
   findWaveformFiles(maxDepth = 4) {
+    const proj = this.getActiveProject();
+    if (proj && !this.hasConfiguredSources(proj)) {
+      return [];
+    }
+    const candidateRoots = proj
+      ? [this.getSimulationDir(), this.getProjectRootDir()]
+      : [this.workspaceRoot];
     const roots = Array.from(new Set(
-      [this.getSimulationDir(), this.getProjectRootDir(), this.workspaceRoot]
+      candidateRoots
         .filter(d => d && fs.existsSync(d))
         .map(d => path.resolve(d))
     ));
     if (roots.length === 0) return [];
-    const WAVE_EXTS = new Set(['.fst', '.vcd', '.ghw']);
     const found = [];
     const seenAbs = new Set();
     const walk = (dir, depth) => {
@@ -754,46 +883,188 @@ class RtlProjectManager {
             const abs = path.resolve(dir, e.name);
             if (seenAbs.has(abs)) continue;
             seenAbs.add(abs);
-            let mtimeMs = 0;
-            let size = 0;
-            try {
-              const st = fs.statSync(abs);
-              mtimeMs = st.mtimeMs;
-              size = st.size;
-            } catch (_) {}
-            found.push({
-              name: e.name,
-              ext,
-              relPath: toPosixRel(this.workspaceRoot, abs),
-              absPath: abs,
-              mtimeMs,
-              size
-            });
+            found.push(this._makeWaveEntry(abs));
           }
         }
       }
     };
     for (const r of roots) walk(r, 0);
     return found.sort((a, b) => {
+      if (b.mtimeMs !== a.mtimeMs) return b.mtimeMs - a.mtimeMs;
       const aFst = a.ext === '.fst' ? 0 : 1;
       const bFst = b.ext === '.fst' ? 0 : 1;
-      if (aFst !== bFst) return aFst - bFst;
-      return b.mtimeMs - a.mtimeMs;
+      return aFst - bFst;
     });
   }
 
+  /**
+   * Return up to MAX_WAVEFORM_HISTORY (3) waveform entries for the active project,
+   * newest at the top of the list.
+   */
+  getWaveformHistory() {
+    const proj = this._ensureProjectMenus(this.getActiveProject());
+    if (!proj || !this.hasConfiguredSources(proj)) return [];
+    const out = [];
+    const seen = new Set();
+    for (const entry of proj.waveformHistory) {
+      if (!entry || !entry.absPath) continue;
+      const abs = path.resolve(entry.absPath);
+      if (seen.has(abs) || !fs.existsSync(abs)) continue;
+      seen.add(abs);
+      out.push(this._makeWaveEntry(abs));
+      if (out.length >= MAX_WAVEFORM_HISTORY) break;
+    }
+    if (out.length < MAX_WAVEFORM_HISTORY) {
+      for (const w of this.findWaveformFiles()) {
+        const abs = path.resolve(w.absPath);
+        if (seen.has(abs)) continue;
+        seen.add(abs);
+        out.push(w);
+        if (out.length >= MAX_WAVEFORM_HISTORY) break;
+      }
+    }
+    proj.waveformHistory = out.slice(0, MAX_WAVEFORM_HISTORY);
+    return proj.waveformHistory;
+  }
+
+  /**
+   * Before a new simulation overwrites the latest waveform in `simDir`, preserve
+   * the previous waveform by renaming it to `wave_{datetime}.fst` (or its original ext).
+   * Keeps older waveform files on disk while capping menu history at 3.
+   */
+  archivePreviousWaveform(simDir, now = new Date()) {
+    const proj = this._ensureProjectMenus(this.getActiveProject());
+    if (!proj || !simDir || !fs.existsSync(simDir)) return null;
+    const absSimDir = path.resolve(simDir);
+    let candidate = null;
+
+    // Prefer the top entry in waveformHistory if it lives in simDir and isn't already archived
+    for (const h of proj.waveformHistory) {
+      if (!h || !h.absPath) continue;
+      const abs = path.resolve(h.absPath);
+      if (path.dirname(abs) === absSimDir && fs.existsSync(abs) && !/^wave_\d{8}_\d{6}/i.test(path.basename(abs))) {
+        candidate = abs;
+        break;
+      }
+    }
+    // Otherwise check simDir directly for the newest non-archived waveform file
+    if (!candidate) {
+      try {
+        const files = fs.readdirSync(absSimDir)
+          .filter(f => WAVE_EXTS.has(path.extname(f).toLowerCase()) && !/^wave_\d{8}_\d{6}/i.test(f))
+          .map(f => this._makeWaveEntry(path.join(absSimDir, f)))
+          .sort((a, b) => b.mtimeMs - a.mtimeMs);
+        if (files.length > 0) candidate = files[0].absPath;
+      } catch (_) {}
+    }
+    if (!candidate || !fs.existsSync(candidate)) return null;
+
+    const ext = path.extname(candidate).toLowerCase() || '.fst';
+    const stamp = formatWaveTimestamp(now);
+    let target = path.join(absSimDir, `wave_${stamp}${ext}`);
+    let suffix = 1;
+    while (fs.existsSync(target)) {
+      target = path.join(absSimDir, `wave_${stamp}_${suffix}${ext}`);
+      suffix++;
+    }
+    try {
+      fs.renameSync(candidate, target);
+    } catch (_) {
+      return null;
+    }
+    const archived = this._makeWaveEntry(target);
+    const idx = proj.waveformHistory.findIndex(h => h && h.absPath && path.resolve(h.absPath) === candidate);
+    if (idx >= 0) {
+      proj.waveformHistory[idx] = archived;
+    } else {
+      proj.waveformHistory.unshift(archived);
+    }
+    proj.waveformHistory = proj.waveformHistory.slice(0, MAX_WAVEFORM_HISTORY);
+    this.save();
+    return archived;
+  }
+
+  /**
+   * After a simulation finishes, add newly generated waveform file(s) in `simDir`
+   * to the top of the active project's waveform history (max 3 in menu; older files
+   * stay on disk).
+   */
+  recordSimulationWaveforms(simDir, sinceMs = 0) {
+    const proj = this._ensureProjectMenus(this.getActiveProject());
+    if (!proj || !simDir || !fs.existsSync(simDir)) return [];
+    const absSimDir = path.resolve(simDir);
+    let fresh = [];
+    try {
+      fresh = fs.readdirSync(absSimDir)
+        .filter(f => WAVE_EXTS.has(path.extname(f).toLowerCase()))
+        .map(f => this._makeWaveEntry(path.join(absSimDir, f)))
+        .filter(w => !sinceMs || w.mtimeMs >= sinceMs - 1000)
+        .sort((a, b) => b.mtimeMs - a.mtimeMs);
+    } catch (_) {}
+    if (fresh.length === 0) return proj.waveformHistory;
+
+    const next = [];
+    const seen = new Set();
+    for (const w of [...fresh, ...proj.waveformHistory]) {
+      if (!w || !w.absPath) continue;
+      const abs = path.resolve(w.absPath);
+      if (seen.has(abs) || !fs.existsSync(abs)) continue;
+      seen.add(abs);
+      next.push(this._makeWaveEntry(abs));
+      if (next.length >= MAX_WAVEFORM_HISTORY) break;
+    }
+    proj.waveformHistory = next;
+    this.save();
+    this._emit();
+    return proj.waveformHistory;
+  }
+
+  /**
+   * Wipe the active project's `sim/work` directory and clear its Testbenches - Output
+   * waveform and run history.
+   */
+  cleanSimulationDir(fallbackFile = '') {
+    const proj = this._ensureProjectMenus(this.getActiveProject());
+    const simDir = this.getSimulationDir(fallbackFile);
+    let removedCount = 0;
+    if (simDir && fs.existsSync(simDir)) {
+      const entries = fs.readdirSync(simDir);
+      for (const name of entries) {
+        fs.rmSync(path.join(simDir, name), { recursive: true, force: true });
+        removedCount++;
+      }
+    }
+    if (proj) {
+      proj.waveformHistory = [];
+      proj.tbResults = [];
+      this._syncActiveTbResults();
+      this.save();
+      this._emit();
+    }
+    return { simDir, removedCount };
+  }
+
+  getTbResults() {
+    const proj = this._ensureProjectMenus(this.getActiveProject());
+    return proj ? proj.tbResults : [];
+  }
+
   recordTestbenchResult(result) {
-    this.tbResults.unshift({
+    const proj = this._ensureProjectMenus(this.getActiveProject());
+    const target = proj ? proj.tbResults : this.tbResults;
+    target.unshift({
       ...result,
       timestamp: new Date().toLocaleTimeString()
     });
-    if (this.tbResults.length > 20) this.tbResults.length = 20;
+    if (target.length > 20) target.length = 20;
+    this._syncActiveTbResults();
+    this.save();
     this._emit();
   }
 
   exportBundle(extensionSettings) {
     return {
-      version: '0.7.0',
+      version: '0.9.1',
       exportedAt: new Date().toISOString(),
       activeProject: this.activeProjectName,
       projects: this.projects,
@@ -805,12 +1076,13 @@ class RtlProjectManager {
   importBundle(data) {
     if (!data || typeof data !== 'object') return false;
     if (Array.isArray(data.projects) && data.projects.length > 0) {
-      this.projects = data.projects;
+      this.projects = data.projects.map(p => this._ensureProjectMenus(p));
       this.activeProjectName = data.activeProject || data.projects[0].name;
     }
     if (Array.isArray(data.watchers)) {
       this.watchers = data.watchers;
     }
+    this._syncActiveTbResults();
     this.save();
     this._emit();
     return true;
@@ -820,6 +1092,8 @@ class RtlProjectManager {
 module.exports = {
   RtlProjectManager,
   CONFIG_FILENAME,
+  MAX_WAVEFORM_HISTORY,
+  formatWaveTimestamp,
   settingsStore,
   toPosixRel,
   resolveFromRoot

@@ -1293,14 +1293,22 @@ function activate(context) {
     }),
     vscode.commands.registerCommand('rtlStudio.addProject', async () => {
       const name = await vscode.window.showInputBox({ prompt: 'New RTL Project Name', placeHolder: 'e.g. mdp3_orderbook' });
-      if (name) { projectManager.addProject(name); }
+      if (name) {
+        projectManager.addProject(name, 'Generic Project', hdlIndex);
+        graphCache.clear();
+        hierarchyProvider.refresh();
+        testbenchesProvider.refresh();
+        tbOutputProvider.refresh();
+        configProvider.refresh();
+        logger.info(`Created and activated clean project: ${name}`);
+      }
     }),
     vscode.commands.registerCommand('rtlStudio.selectProject', async (nameOrNode) => {
       const name = typeof nameOrNode === 'string'
         ? nameOrNode
         : (nameOrNode && nameOrNode.projectName);
       if (!name) return;
-      projectManager.setActiveProject(name);
+      projectManager.setActiveProject(name, hdlIndex);
       graphCache.clear();
       logger.info(`Activated project: ${name}`);
       await runBackgroundIndex();
@@ -1507,6 +1515,12 @@ function activate(context) {
         const standards = projectManager.getEffectiveLanguageStandardsForFile(node.file);
         const runCwd = projectManager.getSimulationDir(node.file) || primaryRoot || path.dirname(node.file);
         if (runCwd) fs.mkdirSync(runCwd, { recursive: true });
+        // Preserve the last waveform file as reference (wave_{datetime}.fst) before running
+        const archivedWave = projectManager.archivePreviousWaveform(runCwd);
+        if (archivedWave) {
+          logger.info(`Archived previous waveform as ${archivedWave.name}`);
+        }
+        const simStartMs = Date.now();
         const logs = [];
         let failed = false;
 
@@ -1597,6 +1611,7 @@ function activate(context) {
         const warnings = (log.match(/\bwarning:/gi) || []).length;
         const res = { passed: !failed && errors === 0, errors, warnings, log };
         const durationMs = Date.now() - t0;
+        projectManager.recordSimulationWaveforms(runCwd, simStartMs);
         projectManager.recordTestbenchResult({ name: tbName, file: node.file, durationMs, ...res });
         logger.info(`Testbench check ${tbName}: ${res.passed ? 'PASS' : 'FAIL'} in ${durationMs}ms (${res.errors} errors, ${res.warnings} warnings)`);
         logger.raw(res.log);
@@ -1604,6 +1619,22 @@ function activate(context) {
       } finally {
         setStatusReady(hdlIndex);
       }
+    }),
+    vscode.commands.registerCommand('rtlStudio.cleanSimResults', async () => {
+      const simDir = projectManager.getSimulationDir();
+      if (!simDir) {
+        vscode.window.showInformationMessage('No active project simulation directory (sim/work) is configured.');
+        return;
+      }
+      const confirm = await vscode.window.showWarningMessage(
+        `Delete all simulation files in ${simDir}?`,
+        { modal: true },
+        'Clean sim/work'
+      );
+      if (confirm !== 'Clean sim/work') return;
+      const { removedCount } = projectManager.cleanSimulationDir();
+      logger.info(`Cleaned simulation directory ${simDir} (${removedCount} item(s) removed).`);
+      vscode.window.showInformationMessage(`Cleaned ${removedCount} item(s) from ${simDir}.`);
     }),
     vscode.commands.registerCommand('rtlStudio.showTbOutput', (res) => {
       if (!res) return;

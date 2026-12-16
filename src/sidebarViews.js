@@ -217,6 +217,7 @@ class TasksTreeProvider {
       { label: 'Re-index HDL Workspace', cmd: 'rtlSchematic.refreshHierarchy', icon: 'refresh' },
       { label: 'Open Active File Schematic', cmd: 'rtlSchematic.openDiagram', icon: 'circuit-board' },
       { label: 'View Waveform (.fst)', cmd: 'rtlStudio.viewWaveform', icon: 'pulse' },
+      { label: 'Clean Simulation Results (wipe sim/work)', cmd: 'rtlStudio.cleanSimResults', icon: 'trash' },
       { label: 'Show RTL Studio Output Log', cmd: 'rtlStudio.showOutput', icon: 'output' },
       { label: 'Import filelist.f into Libraries', cmd: 'rtlStudio.importFilelist', icon: 'cloud-download' },
       { label: 'Export Libraries to filelist.f', cmd: 'rtlStudio.exportFilelist', icon: 'cloud-upload' }
@@ -278,8 +279,10 @@ class TestbenchOutputTreeProvider {
   getChildren() {
     const items = [];
 
-    // 1. Discovered waveform files (.fst prioritized) with direct View Waveform action
-    const waves = this.pm.findWaveformFiles();
+    // 1. Active project's waveform history (up to 3 newest files, newest at top)
+    const waves = typeof this.pm.getWaveformHistory === 'function'
+      ? this.pm.getWaveformHistory()
+      : this.pm.findWaveformFiles().slice(0, 3);
     for (const w of waves) {
       const sizeStr = w.size >= 1024 * 1024
         ? `${(w.size / (1024 * 1024)).toFixed(1)} MB`
@@ -298,9 +301,10 @@ class TestbenchOutputTreeProvider {
       items.push(wItem);
     }
 
-    // 2. Testbench compile/run history
-    for (let idx = 0; idx < this.pm.tbResults.length; idx++) {
-      const r = this.pm.tbResults[idx];
+    // 2. Active project's testbench compile/run history (newest at top)
+    const results = typeof this.pm.getTbResults === 'function' ? this.pm.getTbResults() : this.pm.tbResults;
+    for (let idx = 0; idx < results.length; idx++) {
+      const r = results[idx];
       const item = new vscode.TreeItem(r.name, vscode.TreeItemCollapsibleState.None);
       item.description = `${r.passed ? 'PASS' : 'FAIL'} · ${r.durationMs}ms · ${r.timestamp}`;
       item.tooltip = `${r.name}: ${r.errors} errors, ${r.warnings} warnings`;
