@@ -17,6 +17,7 @@
   const btnTable = document.getElementById('btnFsmTable');
   const btnCloseTable = document.getElementById('btnCloseFsmTable');
   const tableDrawer = document.getElementById('fsmTableDrawer');
+  const tableResizer = document.getElementById('fsmTableResizer');
   const tableFilter = document.getElementById('fsmTableFilter');
   const tableBody = document.getElementById('fsmTableBody');
   const legendBar = document.getElementById('fsmLegend');
@@ -32,6 +33,8 @@
   let showComments = true;
   let showSelfLoops = true;
   let tableOpen = true;
+  let userResizedTable = false;
+  let isResizingTable = false;
   let filterQuery = '';
   let selectedKind = null; // 'state' | 'transition' | 'reset'
   let selectedId = null;
@@ -575,12 +578,15 @@
       }
 
       const tdFrom = document.createElement('td');
+      tdFrom.className = 'fsm-table-state';
       tdFrom.appendChild(makeStateChip(tr.from));
 
       const tdTo = document.createElement('td');
+      tdTo.className = 'fsm-table-state';
       tdTo.appendChild(makeStateChip(tr.to));
 
       const tdCond = document.createElement('td');
+      tdCond.className = 'fsm-table-cond';
       tdCond.textContent = tr.condition || '—';
       if (tr.comment) tdCond.title = `// ${tr.comment}`;
 
@@ -601,6 +607,32 @@
 
       tableBody.appendChild(row);
     }
+  }
+
+  function autoSizeTableDrawer(fsm) {
+    if (!tableDrawer || !fsm || userResizedTable) return;
+    const trans = fsm.transitions || [];
+    const maxFromLen = trans.reduce((m, t) => Math.max(m, (t.from || '').length), 4);
+    const maxToLen = trans.reduce((m, t) => Math.max(m, (t.to || '').length), 4);
+    let maxCondToken = 16;
+    let maxCondLen = 16;
+    for (const t of trans) {
+      const c = String(t.condition || '');
+      if (c.length > maxCondLen) maxCondLen = c.length;
+      for (const tok of c.split(/\s+/)) {
+        if (tok.length > maxCondToken) maxCondToken = tok.length;
+      }
+    }
+    const fromW = Math.round(maxFromLen * 6.8 + 30);
+    const toW = Math.round(maxToLen * 6.8 + 30);
+    const lineW = 54;
+    const targetCondChars = Math.min(44, Math.max(28, maxCondToken + 4, Math.ceil(Math.min(maxCondLen, 42))));
+    const condW = Math.round(targetCondChars * 6.8 + 20);
+    const desired = fromW + toW + condW + lineW + 24;
+    const canvasW = canvasWrap ? canvasWrap.getBoundingClientRect().width : 1200;
+    const maxAllowed = Math.max(460, Math.min(760, Math.floor((canvasW || 1200) * 0.56)));
+    const finalW = Math.max(420, Math.min(desired, maxAllowed));
+    tableDrawer.style.width = `${finalW}px`;
   }
 
   function renderFsm(fsm, layout, dir) {
@@ -977,6 +1009,7 @@
       contentBounds = { minX: 0, minY: 0, width: layout.width, height: layout.height };
     }
 
+    autoSizeTableDrawer(fsm);
     renderTransitionsTable();
     updateInspector();
     requestAnimationFrame(fitToView);
@@ -1030,6 +1063,31 @@
   if (tableDrawer) {
     ['mousedown', 'wheel', 'click'].forEach(ev => {
       tableDrawer.addEventListener(ev, e => e.stopPropagation());
+    });
+  }
+
+  if (tableResizer && tableDrawer) {
+    tableResizer.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      isResizingTable = true;
+      userResizedTable = true;
+      tableDrawer.classList.add('resizing');
+      document.body.style.cursor = 'ew-resize';
+    });
+    window.addEventListener('mousemove', (e) => {
+      if (!isResizingTable) return;
+      const wrapRect = canvasWrap.getBoundingClientRect();
+      const newW = Math.round(wrapRect.right - e.clientX);
+      const maxW = Math.max(420, Math.floor(wrapRect.width * 0.82));
+      const clamped = Math.max(360, Math.min(maxW, newW));
+      tableDrawer.style.width = `${clamped}px`;
+    });
+    window.addEventListener('mouseup', () => {
+      if (!isResizingTable) return;
+      isResizingTable = false;
+      tableDrawer.classList.remove('resizing');
+      document.body.style.cursor = '';
     });
   }
 

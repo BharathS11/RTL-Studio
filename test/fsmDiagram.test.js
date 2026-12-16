@@ -204,13 +204,16 @@ test('package.json, extension.js, and FSM webview assets are wired together', ()
   assert.ok(extSrc.includes('getFsmWebviewHtml'));
   assert.ok(extSrc.includes('btnFsmHoverLabels'));
   assert.ok(extSrc.includes('fsmTableFilter'));
+  assert.ok(extSrc.includes('fsmTableResizer'));
   assert.ok(webviewJs.includes("msg.type === 'renderFsm'"));
   assert.ok(webviewJs.includes('resolveLabelCollisions'));
+  assert.ok(webviewJs.includes('autoSizeTableDrawer'));
   assert.ok(webviewJs.includes('hover-only-labels'));
   assert.ok(webviewJs.includes('has-selection'));
   assert.ok(webviewJs.includes('fsm-table-state-chip'));
   assert.ok(webviewJs.includes('clearHover'));
   assert.ok(webviewCss.includes('.fsm-state.dead-state'));
+  assert.ok(webviewCss.includes('#fsmTable td.fsm-table-cond'));
   assert.ok(webviewCss.includes('#fsmSvg.hover-only-labels .fsm-edge-label'));
   assert.ok(webviewCss.includes('#fsmSvg.has-selection .fsm-edge-label.dimmed'));
   assert.ok(!webviewCss.includes('#fsmSvg.has-selection .fsm-edge-label.hovered'));

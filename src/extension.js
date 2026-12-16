@@ -406,6 +406,7 @@ function getFsmWebviewHtml(context, webview) {
       <span class="legend-item"><span class="legend-dot next"></span>Next</span>
     </div>
     <aside id="fsmTableDrawer" aria-label="State Transition Table">
+      <div id="fsmTableResizer" title="Drag to resize State Transition Table"></div>
       <div id="fsmTableHeader">
         <span>State Transition Table</span>
         <button id="btnCloseFsmTable" class="icon-btn" title="Close State Transition Table">✕</button>
