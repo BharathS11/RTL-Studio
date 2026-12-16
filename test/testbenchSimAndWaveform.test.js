@@ -39,6 +39,8 @@ test('extension.js separates console-only runTestbench from waveform-generating 
   assert.ok(extSrc.includes("executeTestbench(node, { generateWaveform: true })"));
   assert.ok(extSrc.includes("traceFlags: ['--trace-fst']"));
   assert.ok(extSrc.includes("traceFlags: ['--trace']"));
+  assert.ok(extSrc.includes('schemaVersion: 2'), 'schematic cache key must include schemaVersion to invalidate stale empty graphs');
+  assert.ok(extSrc.includes('if (isEmptyGraph(cachedGraph)) cachedGraph = null;'), 'empty cached graphs must be ignored');
 });
 
 test('yosysRunner.js falls back to testbench schematic elaboration when Yosys returns an empty graph', () => {

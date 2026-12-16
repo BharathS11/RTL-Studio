@@ -658,10 +658,10 @@ function buildTestbenchGraph(ast, topName, projectRoot, projectFiles, stubOrigin
 function resolveSlangBinary(yosysPath, configuredPath) {
   const candidates = toolPaths.toolCandidates('slang', configuredPath, yosysPath);
   for (const cand of candidates) {
-    if (!path.isAbsolute(cand)) return null; // bare name: PATH resolution is handled by the caller
+    if (!path.isAbsolute(cand)) continue;
     if (fs.existsSync(cand)) return cand;
   }
-  return null;
+  return toolPaths.findOnPath('slang') || null;
 }
 
 /**

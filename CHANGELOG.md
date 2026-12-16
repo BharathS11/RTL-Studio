@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.5 — Schematic Disk-Cache Invalidation for Portless Testbenches & `slang` PATH Fallback
+- **Invalidate Stale Empty Schematic Cache (`src/extension.js`):** Bumped the schematic disk-cache key (`schemaVersion: 2`) and added an `isEmptyGraph` guard so previously cached empty graphs from older versions (`topPorts: []`, `blocks: []`, `nets: []`) are never served or re-cached.
+- **`slang` PATH Fallback (`src/slangTbRunner.js`):** `resolveSlangBinary()` now falls back to `toolPaths.findOnPath('slang')` if `slang` is on `PATH` outside the configured `yosys` sibling directory.
+
 ## 0.9.4 — Testbench Schematics, Console vs. Waveform Simulation & Auto-Trace Hook
 - **Blank Schematic Fix for Portless Testbenches (`src/yosysRunner.js`):** When Yosys `read_slang` / `yosys -m ghdl` succeeds with an empty graph (`topPorts: []`, `blocks: []`, `nets: []`) on portless behavioral testbenches (such as `counter_down_tb.sv` and `counter_up_tb.sv`), `elaborateModule()` now automatically falls back to `elaborateTestbenchWithSlang()` (SV/Verilog) or `elaborateVhdlTestbench()` (VHDL) so DUT instances, clock generators, stimulus blocks, and nets render immediately.
 - **Separate Console Output vs. Waveform Simulation Buttons (`package.json`, `src/extension.js`, `media/play-waveform-{light,dark}.svg`):**

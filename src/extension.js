@@ -848,14 +848,21 @@ async function loadAndRenderModule(context, targetFile, topModule, mode = 'push'
     ? getActiveProjectVhdlFiles(activeProjectManager)
     : [];
   const cache = getArtifactCache(context);
+  const isEmptyGraph = (g) => Boolean(
+    g && Array.isArray(g.topPorts) && g.topPorts.length === 0 &&
+    Array.isArray(g.blocks) && g.blocks.length === 0 &&
+    Array.isArray(g.nets) && g.nets.length === 0
+  );
   const graphCacheKey = computeFilesHash({
     kind: 'schematicGraph',
     topModule: modName,
     files: [...projFiles, ...extraVhdlFiles],
-    extra: { targetFile: path.resolve(targetFile), standards, toolArgs, yosysPath: toolchain.yosys, dotPath: toolchain.dot }
+    extra: { schemaVersion: 2, targetFile: path.resolve(targetFile), standards, toolArgs, yosysPath: toolchain.yosys, dotPath: toolchain.dot }
   });
 
-  let graph = mode !== 'reload' ? (graphCache.get(graphCacheKey) || cache.get(graphCacheKey)) : null;
+  let cachedGraph = mode !== 'reload' ? (graphCache.get(graphCacheKey) || cache.get(graphCacheKey)) : null;
+  if (isEmptyGraph(cachedGraph)) cachedGraph = null;
+  let graph = cachedGraph;
   if (graph && !graphCache.has(graphCacheKey)) {
     graphCache.set(graphCacheKey, graph);
     if (activeLogger) activeLogger.info(`Schematic disk cache hit for ${modName}`);
@@ -874,8 +881,10 @@ async function loadAndRenderModule(context, targetFile, topModule, mode = 'push'
         toolArgs,
         extraVhdlFiles
       });
-      graphCache.set(graphCacheKey, graph);
-      cache.set(graphCacheKey, graph);
+      if (!isEmptyGraph(graph)) {
+        graphCache.set(graphCacheKey, graph);
+        cache.set(graphCacheKey, graph);
+      }
     } catch (err) {
       const dut = findInstantiatedDut(targetFile, extraVhdlFiles);
       currentPanel.webview.postMessage({
