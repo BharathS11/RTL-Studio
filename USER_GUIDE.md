@@ -1,6 +1,6 @@
 # RTLStudio User Guide
 
-**RTLStudio** is a Visual Studio Code extension for **SystemVerilog (IEEE 1800-2023)**, **Verilog (IEEE 1364-2005)**, and **VHDL (IEEE 1076-2019)** development. It combines HDL code navigation, real-time compiler linting (`slang` and `ghdl`), project and library management, interactive RTL/testbench block diagrams (`yosys` + `dot`), testbench checks, and `.fst` waveform viewing (**VaporView**).
+**RTLStudio** is a Visual Studio Code extension for **SystemVerilog (IEEE 1800-2023)**, **Verilog (IEEE 1364-2005)**, and **VHDL (IEEE 1076-2019)** development. It combines HDL code navigation, real-time compiler linting (`slang` and `ghdl`), project and library management, interactive RTL/testbench block diagrams (`yosys` + `dot`) with cell/gate-count statistics, an interactive Finite State Machine (FSM) diagram viewer, testbench checks, and `.fst` waveform viewing (**VaporView**).
 
 ---
 
@@ -161,11 +161,42 @@ You can launch the interactive block diagram from four places:
 - **Source → Schematic:** Right-click any signal, block, or instantiation in your editor and select **View in RTL Block Diagram** to focus and pulse-highlight that element in the open schematic.
 - **Hierarchy Drill-Down:** Double-click any submodule or DUT block to dive into its internal schematic.
 - **Back / Forward Navigation:** Use your mouse **Back / Forward** buttons, `Alt+←` / `Alt+→`, the toolbar arrows, or the clickable breadcrumb trail.
-- **Toolbar Controls:** Use the search box to filter blocks/nets/ports, toggle **Hide clk/rst** to declutter control signals, **Fit** / **`+`** / **`−`** to zoom, **Reload** after RTL edits, or **Export SVG** to save a vector diagram.
+- **Toolbar Controls:** Use the search box to filter blocks/nets/ports, click **Stats** to open the cell & gate-count drawer, toggle **Hide clk/rst** to declutter control signals, **Fit** / **`+`** / **`−`** to zoom, **Reload** after RTL edits, or **Export SVG** to save a vector diagram.
+
+### Viewing Yosys / GHDL Cell & Gate-Count Statistics
+1. Open any RTL schematic and click **Stats** in the top-right toolbar to open the collapsible **Statistics** drawer.
+2. **RTL Elaboration Stats (Immediate):** Displays the Yosys `stat -json` breakdown for the current module (and full hierarchy totals when submodules are present), categorized into Flip-Flops/Latches, Combinational/MUX/ALU cells, Memories, Submodules, Wires, and Wire Bits — along with a sorted table of exact cell types.
+3. **Gate-Level Estimation (`synth`):** Click **Estimate Gate-Level (`synth`)** inside the drawer to run an on-demand Yosys gate-level synthesis pass (`synth` + `stat -json`) for technology-independent primitive gate counts (`$_AND_`, `$_OR_`, `$_XOR_`, `$_MUX_`, `$_DFF_*`, etc.) without slowing down normal schematic opening.
 
 ---
 
-## 5. Running Testbenches & Viewing Waveforms
+## 5. Interactive Finite State Machine (FSM) Diagram Viewer
+
+RTLStudio extracts and visualizes Finite State Machines directly from **VHDL**, **Verilog**, and **SystemVerilog** source files (supporting 1-process and 2-process `case`/`casez`/`casex` and `when` state machines, `typedef enum`, `localparam`/`parameter`, and VHDL enumerated types).
+
+### Opening an FSM Diagram
+1. Open a `.sv`, `.v`, or `.vhd`/`.vhdl` file containing an FSM.
+2. Select (or place the cursor on) the FSM state variable (e.g., `state` or `next_state`) and right-click → **RTLStudio: Show FSM Diagram**.
+3. If no state variable is under the cursor, RTLStudio automatically scans the file and opens the FSM directly (or prompts you with a picker if multiple FSMs exist in the file).
+
+### Reading State & Transition Indicators
+- **Reset State:** Marked with a green double-ring pill and a dashed `RST` entry arrow.
+- **Dead-End State:** Highlighted with a solid red outline (reachable state with no outgoing transitions).
+- **Unused State:** Highlighted with a dashed red outline (isolated state with no incoming or outgoing transitions).
+- **Unresolved Target (`?`):** Dashed yellow circle when a transition assigns a dynamic/non-constant expression.
+- **Previous / Next Highlighting:** Clicking any state highlights incoming predecessor states/wires in **blue** and outgoing successor states/wires in **teal**.
+
+### Interactive State Transition Table & Clutter Controls
+- **Auto-Sized & Resizable Table:** The **State Transition Table** opens on the right, automatically sized to fit state names, wrapped guard conditions, and source line numbers. Drag its left edge to resize it, or click **Table** to collapse/reopen it.
+- **Filter:** Type in the filter box (`Filter states or signals...`) to narrow rows by state name, guard signal, or inline comment.
+- **Focused State Selection:** Click any **From** or **To** state chip in the table (or any state bubble in the diagram) to pan and pulse-highlight that state, jump your HDL editor to its source code, and **show only that state's transition conditions while hiding all other transition labels**.
+- **Focused Transition Selection:** Click any transition row (or wire) to highlight that single transition, hide all other transition labels, and jump the editor to its exact assignment line. Click empty canvas to restore all labels.
+- **Hover Labels Mode:** Click **Hover Labels** in the toolbar to hide all transition signal names until you hover over a wire.
+- **Toolbar Controls:** Switch layout direction (**Dir: LR / TB**), toggle **Conditions**, **Comments**, and **Self-loops**, **Fit** / **`+`** / **`−`**, **Reload** (also auto-updates when you save the HDL file), or **Export SVG**.
+
+---
+
+## 6. Running Testbenches & Viewing Waveforms
 
 ### Running Testbench Compile Checks
 1. Open the **Testbenches** view in the RTL Studio sidebar (automatically populated from `tb` libraries and `tb_*` / `*_tb` modules).
@@ -181,7 +212,7 @@ You can launch the interactive block diagram from four places:
 
 ---
 
-## 6. Troubleshooting
+## 7. Troubleshooting
 
 | Issue | Resolution |
 | :--- | :--- |

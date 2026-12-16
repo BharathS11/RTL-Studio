@@ -16,7 +16,15 @@
   - Click any block, gate, port, or net in the schematic to focus and highlight its exact source code.
   - Right-click any symbol or line in the editor (**View in RTL Block Diagram**) to jump to and pulse-highlight the corresponding block or net.
 - **Hierarchy Drill-Down & Mouse Navigation:** Double-click any submodule or DUT to dive into its schematic; use **Mouse Back / Forward** buttons (or `Alt+←` / `Alt+→`, `Cmd+[` / `Cmd+]`, or toolbar arrows) to traverse hierarchy instantaneously.
+- **Yosys / GHDL Cell & Gate-Count Statistics:** Click **Stats** in the schematic toolbar to inspect RTL cell counts, flip-flops, MUXes, memories, wire bits, and submodule hierarchy totals, or run on-demand **Estimate Gate-Level (`synth`)** synthesis for technology-independent gate counts.
 - **Clock/Reset Filter & SVG Export:** One-click **Hide clk/rst** toggle and clean vector **Export SVG**.
+
+### Interactive Finite State Machine (FSM) Diagram Viewer
+- **VHDL, Verilog & SystemVerilog Support:** Select any FSM state variable (enum, `localparam`, `parameter`, or 1-/2-process `case` state register) and right-click → **RTLStudio: Show FSM Diagram** (or invoke with no selection to pick from auto-detected FSMs in the file).
+- **Clean, Collision-Free Layout:** Uses Graphviz `dot` (with `LR` / `TB` orientation toggle), radially fanned self-loops, staggered bidirectional arcs, and automatic 2D label collision avoidance so guard expressions never overlap state bubbles or each other.
+- **Visual State Diagnostics:** Automatically marks the **Reset** state (dashed `RST` arrow + double ring), **Dead-end** states (red outline), **Unused/isolated** states (dashed red), and **Unresolved** dynamic next-state targets (`?`).
+- **Interactive State Transition Table & Focused View:** Auto-sized, drag-resizable transition table with live filtering and clickable **From** / **To** state chips. Selecting a state or transition pans/pulses the diagram, jumps the HDL editor to that exact state or assignment, and hides unrelated transition conditions so only the selected state's or transition's conditions remain visible.
+- **Clutter Controls & Live Sync:** Toggle **Hover Labels** (hide transition signal names until hovering a wire), **Conditions**, **Comments**, **Self-loops**, auto-refresh on file save, and **Export SVG**.
 
 ### Full-Featured HDL Editing & Code Navigation
 - **Full Syntax Highlighting (Latest IEEE Standards):**
@@ -173,8 +181,9 @@ never set are left out rather than written back as empty strings.
 
 1. Open any SystemVerilog (`.sv`), Verilog (`.v`), or VHDL (`.vhd`) project in VS Code.
 2. Watch the bottom status bar (**RTLStudio**) — indexing completes asynchronously in the background so menus and navigation are available immediately.
-3. Click the **circuit-board icon** in the editor title bar (or click **Open Schematic** above any module) to launch the interactive block diagram.
+3. Click the **circuit-board icon** in the editor title bar (or click **Open Schematic** above any module) to launch the interactive block diagram, and click **Stats** in the toolbar to inspect Yosys/GHDL cell and gate counts.
 4. Right-click any signal, block, or instantiation in your HDL editor and choose **RTLStudio: View in Block Diagram** to cross-probe directly into the diagram.
+5. Select an FSM state variable in any VHDL, Verilog, or SystemVerilog file and right-click → **RTLStudio: Show FSM Diagram** to inspect the state machine and its interactive State Transition Table.
 
 ---
 
