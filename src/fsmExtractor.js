@@ -1292,8 +1292,9 @@ function measureStateNode(st) {
 
 function computeFallbackFsmLayout(fsm, rankdir = 'LR') {
   const states = fsm.states || [];
+  const trans = fsm.transitions || [];
   const positions = {};
-  const pad = 80;
+  const pad = 140;
   const n = Math.max(1, states.length);
 
   if (n === 1) {
@@ -1302,12 +1303,15 @@ function computeFallbackFsmLayout(fsm, rankdir = 'LR') {
     return { width: sz.w + pad * 2, height: sz.h + pad * 2, positions, edges: {} };
   }
 
+  const maxCondLen = trans.reduce((m, t) => Math.max(m, (t.condition || '').length), 0);
+  const densityBoost = maxCondLen > 18 || trans.length > 6 ? 1.55 : 1.15;
+
   // Place reset state first, then lay out on a spacious ellipse
   const ordered = [...states].sort((a, b) => (a.isReset === b.isReset ? 0 : (a.isReset ? -1 : 1)));
-  const rx = Math.max(170, n * 48);
-  const ry = Math.max(120, n * (rankdir === 'TB' ? 46 : 34));
-  const cx = rx + pad + 90;
-  const cy = ry + pad + 60;
+  const rx = Math.round(Math.max(260, n * 76) * densityBoost);
+  const ry = Math.round(Math.max(190, n * (rankdir === 'TB' ? 72 : 56)) * densityBoost);
+  const cx = rx + pad + 110;
+  const cy = ry + pad + 90;
 
   ordered.forEach((st, idx) => {
     const angle = (rankdir === 'TB' ? -Math.PI / 2 : Math.PI) + (2 * Math.PI * idx) / n;
@@ -1339,11 +1343,17 @@ function computeFsmDotLayout(fsm, { yosysPath = '', dotPath = '', rankdir = 'LR'
     const keyToId = new Map();
     const sizeMap = new Map();
 
+    const trans = fsm.transitions || [];
+    const maxCondLen = trans.reduce((m, t) => Math.max(m, (t.condition || '').length), 0);
+    const isDense = maxCondLen > 18 || trans.length > 6;
+    const ranksep = dir === 'LR' ? (isDense ? 3.8 : 2.5) : (isDense ? 2.8 : 1.9);
+    const nodesep = isDense ? 1.65 : 1.15;
+
     const lines = [
       'digraph FSM {',
       `  rankdir=${dir};`,
-      '  ranksep=1.1;',
-      '  nodesep=0.7;',
+      `  ranksep=${ranksep};`,
+      `  nodesep=${nodesep};`,
       '  splines=true;',
       '  node [shape=box, fixedsize=true, margin=0];'
     ];
@@ -1363,7 +1373,7 @@ function computeFsmDotLayout(fsm, { yosysPath = '', dotPath = '', rankdir = 'LR'
     }
 
     const addedPairs = new Set();
-    for (const tr of fsm.transitions || []) {
+    for (const tr of trans) {
       const fk = idToKey.get(tr.from);
       const tk = idToKey.get(tr.to);
       if (!fk || !tk || fk === tk) continue;
@@ -1390,7 +1400,7 @@ function computeFsmDotLayout(fsm, { yosysPath = '', dotPath = '', rankdir = 'LR'
           const bbParts = (parsed.bb || '0,0,800,500').split(',').map(Number);
           const bbW = Math.max(240, bbParts[2] - bbParts[0]);
           const bbH = Math.max(200, bbParts[3] - bbParts[1]);
-          const pad = 70;
+          const pad = 140;
           const positions = {};
 
           for (const obj of parsed.objects || []) {

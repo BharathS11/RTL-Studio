@@ -385,10 +385,11 @@ function getFsmWebviewHtml(context, webview) {
     <span id="fsmTitleBadge">FSM Diagram</span>
     <div id="fsmControls">
       <button id="btnFsmDir" title="Toggle layout direction (Left-to-Right / Top-to-Bottom)">Dir: LR</button>
+      <button id="btnFsmHoverLabels" title="Hide transition signal names until hovering over a wire">Hover Labels</button>
       <button id="btnFsmConds" class="active-toggle" title="Show or hide transition conditions">Conditions</button>
       <button id="btnFsmComments" class="active-toggle" title="Show or hide inline code comments on transitions">Comments</button>
       <button id="btnFsmSelfLoops" class="active-toggle" title="Show or hide self-loop transitions">Self-loops</button>
-      <button id="btnFsmTable" title="Toggle Transitions Table drawer">Table</button>
+      <button id="btnFsmTable" class="active-toggle" title="Toggle interactive State Transition Table">Table</button>
       <button id="btnFsmFit" title="Fit FSM to view">Fit</button>
       <button id="btnFsmZoomIn" title="Zoom in">+</button>
       <button id="btnFsmZoomOut" title="Zoom out">−</button>
@@ -404,10 +405,13 @@ function getFsmWebviewHtml(context, webview) {
       <span class="legend-item"><span class="legend-dot prev"></span>Previous</span>
       <span class="legend-item"><span class="legend-dot next"></span>Next</span>
     </div>
-    <aside id="fsmTableDrawer" class="hidden" aria-label="FSM Transitions Table">
+    <aside id="fsmTableDrawer" aria-label="State Transition Table">
       <div id="fsmTableHeader">
-        <span>Transitions Table</span>
-        <button id="btnCloseFsmTable" class="icon-btn" title="Close Transitions Table">✕</button>
+        <span>State Transition Table</span>
+        <button id="btnCloseFsmTable" class="icon-btn" title="Close State Transition Table">✕</button>
+      </div>
+      <div id="fsmTableFilterWrap">
+        <input id="fsmTableFilter" type="text" placeholder="Filter states or signals..." />
       </div>
       <div id="fsmTableWrap">
         <table id="fsmTable">

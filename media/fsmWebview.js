@@ -11,11 +11,13 @@
   const btnGoToSource = document.getElementById('btnFsmGoToSource');
   const btnDir = document.getElementById('btnFsmDir');
   const btnConds = document.getElementById('btnFsmConds');
+  const btnHoverLabels = document.getElementById('btnFsmHoverLabels');
   const btnComments = document.getElementById('btnFsmComments');
   const btnSelfLoops = document.getElementById('btnFsmSelfLoops');
   const btnTable = document.getElementById('btnFsmTable');
   const btnCloseTable = document.getElementById('btnCloseFsmTable');
   const tableDrawer = document.getElementById('fsmTableDrawer');
+  const tableFilter = document.getElementById('fsmTableFilter');
   const tableBody = document.getElementById('fsmTableBody');
   const legendBar = document.getElementById('fsmLegend');
 
@@ -23,11 +25,14 @@
 
   let currentFsm = null;
   let currentLayout = null;
+  let contentBounds = null;
   let rankdir = 'LR';
   let showConditions = true;
+  let hoverOnlyLabels = false;
   let showComments = true;
   let showSelfLoops = true;
-  let tableOpen = false;
+  let tableOpen = true;
+  let filterQuery = '';
   let selectedKind = null; // 'state' | 'transition' | 'reset'
   let selectedId = null;
 
@@ -40,6 +45,12 @@
   let dragStartY = 0;
   let dragOrigTx = 0;
   let dragOrigTy = 0;
+
+  // Lookup maps rebuilt on each render
+  const edgeElsById = new Map();
+  const labelElsById = new Map();
+  const stateElsById = new Map();
+  const edgeCentersById = new Map();
 
   function el(tag, attrs, parent) {
     const node = document.createElementNS(SVG_NS, tag);
@@ -56,19 +67,35 @@
     viewport.setAttribute('transform', `translate(${tx.toFixed(2)}, ${ty.toFixed(2)}) scale(${scale.toFixed(4)})`);
   }
 
+  function usableCanvasWidth() {
+    const rect = canvasWrap.getBoundingClientRect();
+    const drawerW = tableOpen && tableDrawer ? tableDrawer.getBoundingClientRect().width || 350 : 0;
+    return Math.max(180, rect.width - drawerW);
+  }
+
   function fitToView() {
     if (!currentLayout) return;
     const rect = canvasWrap.getBoundingClientRect();
-    const pad = 40;
-    const availW = Math.max(120, rect.width - (tableOpen ? 340 : 0) - pad * 2);
+    const pad = 42;
+    const usableW = usableCanvasWidth();
+    const availW = Math.max(120, usableW - pad * 2);
     const availH = Math.max(120, rect.height - pad * 2);
-    const cw = Math.max(1, currentLayout.width);
-    const ch = Math.max(1, currentLayout.height);
+    const b = contentBounds || { minX: 0, minY: 0, width: currentLayout.width, height: currentLayout.height };
+    const cw = Math.max(1, b.width);
+    const ch = Math.max(1, b.height);
     scale = Math.min(availW / cw, availH / ch, 1.35);
-    scale = Math.max(0.1, scale);
-    const usableW = rect.width - (tableOpen ? 340 : 0);
-    tx = (usableW - cw * scale) / 2;
-    ty = (rect.height - ch * scale) / 2;
+    scale = Math.max(0.08, scale);
+    tx = (usableW - cw * scale) / 2 - b.minX * scale;
+    ty = (rect.height - ch * scale) / 2 - b.minY * scale;
+    applyTransform();
+  }
+
+  function panToPoint(wx, wy, minScale = 0.65) {
+    const rect = canvasWrap.getBoundingClientRect();
+    const usableW = usableCanvasWidth();
+    if (scale < minScale) scale = Math.min(1.15, minScale);
+    tx = usableW / 2 - wx * scale;
+    ty = rect.height / 2 - wy * scale;
     applyTransform();
   }
 
@@ -88,7 +115,6 @@
       }
     }
     if (cur.trim()) lines.push(cur.trim());
-    // Hard wrap any remaining overly long single segment
     const out = [];
     for (const line of lines) {
       if (line.length <= maxChars + 6) {
@@ -102,10 +128,6 @@
     return out.slice(0, 4);
   }
 
-  /**
-   * Intersect a ray from rect center (cx, cy) toward (tx, ty) with the rounded
-   * rectangle boundary (w, h) + small margin so arrowheads land cleanly on the border.
-   */
   function rectEdgePoint(rect, targetX, targetY, pad = 2) {
     const cx = rect.x + rect.w / 2;
     const cy = rect.y + rect.h / 2;
@@ -158,31 +180,86 @@
     return lines.map(l => (typeof l === 'string' ? { text: l, isComment: false } : l));
   }
 
-  function drawEdgeLabel(g, x, y, labelItems) {
-    if (!labelItems || labelItems.length === 0) return;
-    const lineH = 12;
+  function measureLabelBox(labelItems) {
+    if (!labelItems || labelItems.length === 0) return { bw: 0, bh: 0 };
+    const lineH = 12.5;
     const maxLen = labelItems.reduce((m, it) => Math.max(m, it.text.length), 0);
-    const bw = Math.max(24, maxLen * 5.9 + 12);
-    const bh = labelItems.length * lineH + 6;
+    const bw = Math.max(28, maxLen * 6.0 + 14);
+    const bh = labelItems.length * lineH + 8;
+    return { bw, bh };
+  }
 
-    el('rect', {
-      class: 'fsm-edge-label-bg',
-      x: x - bw / 2,
-      y: y - bh / 2,
-      width: bw,
-      height: bh,
-      rx: 3
-    }, g);
+  /**
+   * Iterative 2D bounding-box collision solver so transition signal labels
+   * never overlap each other or any state bubble.
+   */
+  function resolveLabelCollisions(labelPlacements, stateRects) {
+    const margin = 12;
+    const nodeMargin = 14;
+    const maxIter = 70;
 
-    labelItems.forEach((it, idx) => {
-      const t = el('text', {
-        class: 'fsm-edge-label-text' + (it.isComment ? ' comment' : ''),
-        x,
-        y: y - bh / 2 + 12 + idx * lineH,
-        'text-anchor': 'middle'
-      }, g);
-      t.textContent = it.text;
-    });
+    for (let iter = 0; iter < maxIter; iter++) {
+      let moved = false;
+
+      // 1. Push labels out of state bubbles
+      for (const lp of labelPlacements) {
+        for (const nr of stateRects) {
+          const nCx = nr.x + nr.w / 2;
+          const nCy = nr.y + nr.h / 2;
+          const overlapX = (lp.bw / 2 + nr.w / 2 + nodeMargin) - Math.abs(lp.x - nCx);
+          const overlapY = (lp.bh / 2 + nr.h / 2 + nodeMargin) - Math.abs(lp.y - nCy);
+          if (overlapX > 0 && overlapY > 0) {
+            moved = true;
+            if (overlapY <= overlapX) {
+              const dir = lp.y >= nCy ? 1 : -1;
+              lp.y += dir * (overlapY + 1);
+            } else {
+              const dir = lp.x >= nCx ? 1 : -1;
+              lp.x += dir * (overlapX + 1);
+            }
+          }
+        }
+      }
+
+      // 2. Separate overlapping label boxes from each other
+      for (let i = 0; i < labelPlacements.length; i++) {
+        const a = labelPlacements[i];
+        for (let j = i + 1; j < labelPlacements.length; j++) {
+          const b = labelPlacements[j];
+          const overlapX = (a.bw / 2 + b.bw / 2 + margin) - Math.abs(a.x - b.x);
+          const overlapY = (a.bh / 2 + b.bh / 2 + margin) - Math.abs(a.y - b.y);
+          if (overlapX > 0 && overlapY > 0) {
+            moved = true;
+            // Prefer vertical separation when boxes are wide (common for signal expressions)
+            if (overlapY <= overlapX * 1.15) {
+              const dir = a.y <= b.y ? -1 : 1;
+              const shift = overlapY / 2 + 1;
+              a.y += dir * shift;
+              b.y -= dir * shift;
+            } else {
+              const dir = a.x <= b.x ? -1 : 1;
+              const shift = overlapX / 2 + 1;
+              a.x += dir * shift;
+              b.x -= dir * shift;
+            }
+          }
+        }
+      }
+
+      if (!moved) break;
+    }
+  }
+
+  function setEdgeHovered(trId, hovered) {
+    const edgeEl = edgeElsById.get(trId);
+    const labelEl = labelElsById.get(trId);
+    if (edgeEl) edgeEl.classList.toggle('hovered', hovered);
+    if (labelEl) {
+      labelEl.classList.toggle('hovered', hovered);
+      if (hovered && labelEl.parentNode) {
+        labelEl.parentNode.appendChild(labelEl); // elevate on top
+      }
+    }
   }
 
   function updateInspector() {
@@ -198,7 +275,7 @@
       if (currentFsm.resetState) extras.push(`reset: ${currentFsm.resetState}`);
       if (deadCnt > 0) extras.push(`${deadCnt} dead`);
       if (unusedCnt > 0) extras.push(`${unusedCnt} unused`);
-      inspectorText.textContent = `${currentFsm.moduleName}.${currentFsm.stateVar} — ${nStates} states, ${nTrans} transitions${extras.length ? ' (' + extras.join(', ') + ')' : ''}. Click to highlight prev/next; double-click to jump to source.`;
+      inspectorText.textContent = `${currentFsm.moduleName}.${currentFsm.stateVar} — ${nStates} states, ${nTrans} transitions${extras.length ? ' (' + extras.join(', ') + ')' : ''}. Select a state in the table or diagram to show only its conditions & jump to code.`;
       return;
     }
 
@@ -212,7 +289,7 @@
       if (st.isUnresolved) tags.push('UNRESOLVED');
       const loc = st.caseLoc || st.defLoc;
       const locStr = loc ? `line ${loc.startLine}` : '';
-      inspectorText.textContent = `State: ${st.name}${st.encoding ? ' (' + st.encoding + ')' : ''}${tags.length ? ' [' + tags.join(', ') + ']' : ''} — ${st.incomingCount} in / ${st.outgoingCount} out${locStr ? ' — ' + locStr : ''}`;
+      inspectorText.textContent = `State: ${st.name}${st.encoding ? ' (' + st.encoding + ')' : ''}${tags.length ? ' [' + tags.join(', ') + ']' : ''} — ${st.incomingCount} in / ${st.outgoingCount} out${locStr ? ' — ' + locStr : ''} (showing only this state's conditions)`;
       if (loc) {
         btnGoToSource.classList.remove('hidden');
         btnGoToSource.onclick = () => vscode.postMessage({ type: 'goToSource', loc, label: st.name });
@@ -242,54 +319,75 @@
   function clearSelection() {
     selectedKind = null;
     selectedId = null;
-    viewport.querySelectorAll('.selected, .prev-hl, .next-hl, .dimmed').forEach(n => {
-      n.classList.remove('selected', 'prev-hl', 'next-hl', 'dimmed');
+    svg.classList.remove('has-selection');
+    viewport.querySelectorAll('.selected, .prev-hl, .next-hl, .dimmed, .pulse-focus').forEach(n => {
+      n.classList.remove('selected', 'prev-hl', 'next-hl', 'dimmed', 'pulse-focus');
     });
     viewport.querySelectorAll('.fsm-edge-path').forEach(p => {
       const base = p.getAttribute('data-base-marker') || 'url(#arrowDefault)';
       p.setAttribute('marker-end', base);
     });
     if (tableBody) {
-      tableBody.querySelectorAll('tr.selected').forEach(r => r.classList.remove('selected'));
+      tableBody.querySelectorAll('tr.selected, tr.state-related').forEach(r => {
+        r.classList.remove('selected', 'state-related');
+      });
+      tableBody.querySelectorAll('.fsm-table-state-chip.active').forEach(c => {
+        c.classList.remove('active');
+      });
     }
     updateInspector();
   }
 
-  function selectState(stateId) {
+  function selectState(stateId, opts = {}) {
     clearSelection();
     if (!currentFsm) return;
-    const targetNode = viewport.querySelector(`.fsm-state[data-id="${CSS.escape(stateId)}"]`);
+    const targetNode = stateElsById.get(stateId);
     if (!targetNode) return;
 
     selectedKind = 'state';
     selectedId = stateId;
+    svg.classList.add('has-selection');
 
-    viewport.querySelectorAll('.fsm-state, .fsm-edge, .fsm-reset-group').forEach(n => n.classList.add('dimmed'));
+    viewport.querySelectorAll('.fsm-state, .fsm-edge, .fsm-edge-label, .fsm-reset-group').forEach(n => {
+      n.classList.add('dimmed');
+    });
     targetNode.classList.remove('dimmed');
     targetNode.classList.add('selected');
+
+    if (opts.pulse) {
+      targetNode.classList.add('pulse-focus');
+      setTimeout(() => targetNode.classList.remove('pulse-focus'), 900);
+    }
 
     for (const tr of currentFsm.transitions) {
       const isOut = tr.from === stateId;
       const isIn = tr.to === stateId;
       if (!isOut && !isIn) continue;
 
-      const edgeEl = viewport.querySelector(`.fsm-edge[data-id="${CSS.escape(tr.id)}"]`);
+      const cls = isOut ? 'next-hl' : 'prev-hl';
+      const edgeEl = edgeElsById.get(tr.id);
       if (edgeEl) {
         edgeEl.classList.remove('dimmed');
-        const cls = isOut ? 'next-hl' : 'prev-hl';
         edgeEl.classList.add(cls);
         const path = edgeEl.querySelector('.fsm-edge-path');
         if (path) path.setAttribute('marker-end', isOut ? 'url(#arrowNext)' : 'url(#arrowPrev)');
       }
+      const lblEl = labelElsById.get(tr.id);
+      if (lblEl) {
+        lblEl.classList.remove('dimmed');
+        lblEl.classList.add(cls);
+        if (lblEl.parentNode) lblEl.parentNode.appendChild(lblEl);
+      }
+
       if (isOut && tr.to !== stateId) {
-        const nextSt = viewport.querySelector(`.fsm-state[data-id="${CSS.escape(tr.to)}"]`);
+        const nextSt = stateElsById.get(tr.to);
         if (nextSt) {
           nextSt.classList.remove('dimmed');
           nextSt.classList.add('next-hl');
         }
       }
       if (isIn && tr.from !== stateId) {
-        const prevSt = viewport.querySelector(`.fsm-state[data-id="${CSS.escape(tr.from)}"]`);
+        const prevSt = stateElsById.get(tr.from);
         if (prevSt) {
           prevSt.classList.remove('dimmed');
           prevSt.classList.add('prev-hl');
@@ -302,10 +400,40 @@
       if (rstG) rstG.classList.remove('dimmed');
     }
 
+    // Sync state highlight in the table
+    if (tableBody) {
+      let firstMatch = null;
+      tableBody.querySelectorAll('tr[data-from]').forEach(row => {
+        const f = row.getAttribute('data-from');
+        const t = row.getAttribute('data-to');
+        if (f === stateId || t === stateId) {
+          row.classList.add('state-related');
+          if (!firstMatch && f === stateId) firstMatch = row;
+        }
+      });
+      tableBody.querySelectorAll('.fsm-table-state-chip').forEach(chip => {
+        if (chip.getAttribute('data-state') === stateId) chip.classList.add('active');
+      });
+      if (firstMatch && !opts.fromTable) {
+        firstMatch.scrollIntoView({ block: 'nearest' });
+      }
+    }
+
+    if (opts.panTo && currentLayout && currentLayout.positions && currentLayout.positions[stateId]) {
+      const r = currentLayout.positions[stateId];
+      panToPoint(r.x + r.w / 2, r.y + r.h / 2, 0.72);
+    }
+
+    if (opts.jumpSource) {
+      const st = currentFsm.states.find(s => s.id === stateId);
+      const loc = st && (st.caseLoc || st.defLoc);
+      if (loc) vscode.postMessage({ type: 'goToSource', loc, label: st.name });
+    }
+
     updateInspector();
   }
 
-  function selectTransition(trId) {
+  function selectTransition(trId, opts = {}) {
     clearSelection();
     if (!currentFsm) return;
     const tr = currentFsm.transitions.find(t => t.id === trId);
@@ -313,21 +441,30 @@
 
     selectedKind = 'transition';
     selectedId = trId;
+    svg.classList.add('has-selection');
 
-    viewport.querySelectorAll('.fsm-state, .fsm-edge, .fsm-reset-group').forEach(n => n.classList.add('dimmed'));
-    const edgeEl = viewport.querySelector(`.fsm-edge[data-id="${CSS.escape(trId)}"]`);
+    viewport.querySelectorAll('.fsm-state, .fsm-edge, .fsm-edge-label, .fsm-reset-group').forEach(n => {
+      n.classList.add('dimmed');
+    });
+    const edgeEl = edgeElsById.get(trId);
     if (edgeEl) {
       edgeEl.classList.remove('dimmed');
       edgeEl.classList.add('selected');
       const path = edgeEl.querySelector('.fsm-edge-path');
       if (path) path.setAttribute('marker-end', 'url(#arrowSelected)');
     }
-    const fromEl = viewport.querySelector(`.fsm-state[data-id="${CSS.escape(tr.from)}"]`);
+    const lblEl = labelElsById.get(trId);
+    if (lblEl) {
+      lblEl.classList.remove('dimmed');
+      lblEl.classList.add('selected');
+      if (lblEl.parentNode) lblEl.parentNode.appendChild(lblEl);
+    }
+    const fromEl = stateElsById.get(tr.from);
     if (fromEl) {
       fromEl.classList.remove('dimmed');
       fromEl.classList.add('prev-hl');
     }
-    const toEl = viewport.querySelector(`.fsm-state[data-id="${CSS.escape(tr.to)}"]`);
+    const toEl = stateElsById.get(tr.to);
     if (toEl) {
       toEl.classList.remove('dimmed');
       toEl.classList.add('next-hl');
@@ -337,8 +474,17 @@
       const row = tableBody.querySelector(`tr[data-id="${CSS.escape(trId)}"]`);
       if (row) {
         row.classList.add('selected');
-        row.scrollIntoView({ block: 'nearest' });
+        if (!opts.fromTable) row.scrollIntoView({ block: 'nearest' });
       }
+    }
+
+    if (opts.panTo && edgeCentersById.has(trId)) {
+      const pt = edgeCentersById.get(trId);
+      panToPoint(pt.x, pt.y, 0.7);
+    }
+
+    if (opts.jumpSource && tr.loc) {
+      vscode.postMessage({ type: 'goToSource', loc: tr.loc, label: `${tr.from} → ${tr.to}` });
     }
 
     updateInspector();
@@ -350,30 +496,64 @@
     if (!tableOpen || !currentFsm) return;
 
     tableBody.innerHTML = '';
-    const visibleTrans = currentFsm.transitions.filter(t => showSelfLoops || !t.isSelfLoop);
+    const q = filterQuery.trim().toLowerCase();
+    const visibleTrans = currentFsm.transitions.filter(t => {
+      if (!showSelfLoops && t.isSelfLoop) return false;
+      if (!q) return true;
+      return (
+        t.from.toLowerCase().includes(q) ||
+        t.to.toLowerCase().includes(q) ||
+        (t.condition || '').toLowerCase().includes(q) ||
+        (t.comment || '').toLowerCase().includes(q)
+      );
+    });
+
     if (visibleTrans.length === 0) {
       const tr = document.createElement('tr');
       const td = document.createElement('td');
       td.colSpan = 4;
       td.className = 'fsm-table-empty';
-      td.textContent = 'No transitions to display.';
+      td.textContent = q ? `No transitions match "${filterQuery}".` : 'No transitions to display.';
       tr.appendChild(td);
       tableBody.appendChild(tr);
       return;
     }
 
+    const makeStateChip = (stateName) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'fsm-table-state-chip';
+      btn.setAttribute('data-state', stateName);
+      btn.textContent = stateName;
+      btn.title = `Focus ${stateName} in diagram, show only its conditions, and jump to code`;
+      if (selectedKind === 'state' && selectedId === stateName) btn.classList.add('active');
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        selectState(stateName, { panTo: true, pulse: true, jumpSource: true, fromTable: true });
+      });
+      return btn;
+    };
+
     for (const tr of visibleTrans) {
       const row = document.createElement('tr');
       row.setAttribute('data-id', tr.id);
+      row.setAttribute('data-from', tr.from);
+      row.setAttribute('data-to', tr.to);
       if (selectedKind === 'transition' && selectedId === tr.id) row.classList.add('selected');
+      if (selectedKind === 'state' && (tr.from === selectedId || tr.to === selectedId)) {
+        row.classList.add('state-related');
+      }
 
       const tdFrom = document.createElement('td');
-      tdFrom.textContent = tr.from;
+      tdFrom.appendChild(makeStateChip(tr.from));
+
       const tdTo = document.createElement('td');
-      tdTo.textContent = tr.to;
+      tdTo.appendChild(makeStateChip(tr.to));
+
       const tdCond = document.createElement('td');
       tdCond.textContent = tr.condition || '—';
       if (tr.comment) tdCond.title = `// ${tr.comment}`;
+
       const tdLine = document.createElement('td');
       tdLine.className = 'num';
       tdLine.textContent = tr.loc ? `:${tr.loc.startLine}` : '';
@@ -383,9 +563,10 @@
       row.appendChild(tdCond);
       row.appendChild(tdLine);
 
-      row.addEventListener('click', () => selectTransition(tr.id));
-      row.addEventListener('dblclick', () => {
-        if (tr.loc) vscode.postMessage({ type: 'goToSource', loc: tr.loc, label: `${tr.from} → ${tr.to}` });
+      row.addEventListener('mouseenter', () => setEdgeHovered(tr.id, true));
+      row.addEventListener('mouseleave', () => setEdgeHovered(tr.id, false));
+      row.addEventListener('click', () => {
+        selectTransition(tr.id, { panTo: true, jumpSource: true, fromTable: true });
       });
 
       tableBody.appendChild(row);
@@ -398,34 +579,61 @@
     if (dir) rankdir = dir;
     selectedKind = null;
     selectedId = null;
+    edgeElsById.clear();
+    labelElsById.clear();
+    stateElsById.clear();
+    edgeCentersById.clear();
 
     ensureMarkers();
     viewport.innerHTML = '';
+    svg.classList.remove('has-selection');
+    svg.classList.toggle('hover-only-labels', hoverOnlyLabels);
 
     const pairTag = fsm.nextStateVar ? ` / ${fsm.nextStateVar}` : '';
     titleBadge.textContent = `${fsm.moduleName}.${fsm.stateVar}${pairTag} (${fsm.language.toUpperCase()})`;
     btnDir.textContent = `Dir: ${rankdir}`;
     btnConds.classList.toggle('active-toggle', showConditions);
+    if (btnHoverLabels) btnHoverLabels.classList.toggle('active-toggle', hoverOnlyLabels);
     btnComments.classList.toggle('active-toggle', showComments);
     btnSelfLoops.classList.toggle('active-toggle', showSelfLoops);
     btnTable.classList.toggle('active-toggle', tableOpen);
 
+    // Three explicit Z-layers: wires -> state bubbles -> signal labels (never covered by bubbles)
     const edgesLayer = el('g', { id: 'fsmEdgesLayer' }, viewport);
     const nodesLayer = el('g', { id: 'fsmNodesLayer' }, viewport);
+    const labelsLayer = el('g', { id: 'fsmLabelsLayer' }, viewport);
     const positions = (layout && layout.positions) || {};
+
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    const expandBounds = (x1, y1, x2, y2) => {
+      if (x1 < minX) minX = x1;
+      if (y1 < minY) minY = y1;
+      if (x2 > maxX) maxX = x2;
+      if (y2 > maxY) maxY = y2;
+    };
+
+    // Collect all state bounding boxes for label collision avoidance
+    const stateRects = [];
+    for (const st of fsm.states) {
+      const r = positions[st.id];
+      if (!r) continue;
+      stateRects.push(r);
+      expandBounds(r.x - 16, r.y - 16, r.x + r.w + 16, r.y + r.h + 16);
+    }
 
     // 1. Reset entry arrow
     if (fsm.resetState && positions[fsm.resetState]) {
       const dstRect = positions[fsm.resetState];
       const rstPos = positions.__rst || {
-        x: rankdir === 'TB' ? dstRect.x + dstRect.w / 2 - 8 : dstRect.x - 54,
-        y: rankdir === 'TB' ? dstRect.y - 54 : dstRect.y + dstRect.h / 2 - 8,
+        x: rankdir === 'TB' ? dstRect.x + dstRect.w / 2 - 8 : dstRect.x - 64,
+        y: rankdir === 'TB' ? dstRect.y - 64 : dstRect.y + dstRect.h / 2 - 8,
         w: 16,
         h: 16
       };
       const rx = rstPos.x + rstPos.w / 2;
       const ry = rstPos.y + rstPos.h / 2;
       const endPt = rectEdgePoint(dstRect, rx, ry, 3);
+      expandBounds(rx - 22, ry - 24, rx + 22, ry + 22);
 
       const rg = el('g', { class: 'fsm-reset-group' }, edgesLayer);
       el('title', {}, rg).textContent = `Reset → ${fsm.resetState}${fsm.resetCondition ? ' when ' + fsm.resetCondition : ''}`;
@@ -451,7 +659,7 @@
       });
     }
 
-    // 2. Group transitions by unordered/directed pair so parallel & bidirectional arcs fan out cleanly
+    // 2. Group transitions so parallel, bidirectional, and self-loop arcs fan out cleanly
     const visibleTrans = fsm.transitions.filter(t => showSelfLoops || !t.isSelfLoop);
     const pairBuckets = new Map();
     const hasReverse = new Set();
@@ -462,7 +670,9 @@
       hasReverse.add(k);
     }
 
-    for (const [key, group] of pairBuckets.entries()) {
+    const labelPlacements = [];
+
+    for (const [, group] of pairBuckets.entries()) {
       const total = group.length;
       group.forEach((tr, idx) => {
         const srcRect = positions[tr.from];
@@ -473,22 +683,44 @@
           class: 'fsm-edge' + (tr.isUnresolved ? ' unresolved' : '') + (tr.isDefault ? ' default-edge' : ''),
           'data-id': tr.id
         }, edgesLayer);
+        edgeElsById.set(tr.id, g);
         el('title', {}, g).textContent = `${tr.from} → ${tr.to}${tr.condition ? ' [' + tr.condition + ']' : ''}${tr.comment ? ' // ' + tr.comment : ''}`;
 
         let d = '';
-        let lblX = 0;
-        let lblY = 0;
+        let anchorX = 0;
+        let anchorY = 0;
+        let initLblX = 0;
+        let initLblY = 0;
 
         if (tr.isSelfLoop) {
+          // Fan multiple self-loops radially around the top/top-left/top-right of the bubble
           const cx = srcRect.x + srcRect.w / 2;
-          const topY = srcRect.y;
-          const spread = 18 + idx * 14;
-          const loopH = 44 + idx * 24;
-          const sx = cx - Math.min(srcRect.w * 0.28, 20);
-          const ex = cx + Math.min(srcRect.w * 0.28, 20);
-          d = `M ${sx} ${topY} C ${sx - spread} ${topY - loopH}, ${ex + spread} ${topY - loopH}, ${ex} ${topY - 2}`;
-          lblX = cx;
-          lblY = topY - loopH + 4;
+          const cy = srcRect.y + srcRect.h / 2;
+          const baseAngle = -Math.PI / 2;
+          const span = Math.min(Math.PI * 0.95, Math.max(0.45, (total - 1) * 0.42));
+          const theta = total === 1 ? baseAngle : baseAngle - span / 2 + (idx / (total - 1)) * span;
+          const ux = Math.cos(theta);
+          const uy = Math.sin(theta);
+          const txu = -uy;
+          const tyu = ux;
+
+          const startPt = rectEdgePoint(srcRect, cx + (ux - txu * 0.45) * 90, cy + (uy - tyu * 0.45) * 90, 1);
+          const endPt = rectEdgePoint(srcRect, cx + (ux + txu * 0.45) * 90, cy + (uy + tyu * 0.45) * 90, 3);
+          const loopReach = 62 + (idx % 2) * 26 + Math.floor(idx / 2) * 24;
+          const spread = 34 + (idx % 2) * 10;
+
+          const c1x = startPt.x + ux * loopReach - txu * spread;
+          const c1y = startPt.y + uy * loopReach - tyu * spread;
+          const c2x = endPt.x + ux * loopReach + txu * spread;
+          const c2y = endPt.y + uy * loopReach + tyu * spread;
+
+          d = `M ${startPt.x.toFixed(1)} ${startPt.y.toFixed(1)} C ${c1x.toFixed(1)} ${c1y.toFixed(1)}, ${c2x.toFixed(1)} ${c2y.toFixed(1)}, ${endPt.x.toFixed(1)} ${endPt.y.toFixed(1)}`;
+          // Cubic Bezier apex at t = 0.5
+          anchorX = 0.125 * startPt.x + 0.375 * c1x + 0.375 * c2x + 0.125 * endPt.x;
+          anchorY = 0.125 * startPt.y + 0.375 * c1y + 0.375 * c2y + 0.125 * endPt.y;
+          initLblX = anchorX + ux * 28;
+          initLblY = anchorY + uy * 26;
+          expandBounds(anchorX - 30, anchorY - 30, anchorX + 30, anchorY + 30);
         } else {
           const sx0 = srcRect.x + srcRect.w / 2;
           const sy0 = srcRect.y + srcRect.h / 2;
@@ -497,13 +729,12 @@
           const vx = dx0 - sx0;
           const vy = dy0 - sy0;
           const dist = Math.max(1, Math.hypot(vx, vy));
-          // Unit normal perpendicular to edge
           const nx = -vy / dist;
           const ny = vx / dist;
 
           const revExists = hasReverse.has(`${tr.to}->${tr.from}`);
-          const baseCurve = revExists ? 30 : 0;
-          const spread = total > 1 ? (idx - (total - 1) / 2) * 34 : 0;
+          const baseCurve = revExists ? 48 : 0;
+          const spread = total > 1 ? (idx - (total - 1) / 2) * 44 : 0;
           const bend = baseCurve + spread;
 
           const ctrlX = (sx0 + dx0) / 2 + nx * bend;
@@ -512,10 +743,18 @@
           const startPt = rectEdgePoint(srcRect, ctrlX, ctrlY, 2);
           const endPt = rectEdgePoint(dstRect, ctrlX, ctrlY, 4);
           d = `M ${startPt.x.toFixed(1)} ${startPt.y.toFixed(1)} Q ${ctrlX.toFixed(1)} ${ctrlY.toFixed(1)} ${endPt.x.toFixed(1)} ${endPt.y.toFixed(1)}`;
-          // Quadratic midpoint at t=0.5
-          lblX = 0.25 * startPt.x + 0.5 * ctrlX + 0.25 * endPt.x;
-          lblY = 0.25 * startPt.y + 0.5 * ctrlY + 0.25 * endPt.y;
+
+          // Stagger label anchor along opposing bidirectional edges so they don't share the midpoint
+          const t = revExists ? (tr.from < tr.to ? 0.38 : 0.62) : 0.5;
+          const omt = 1 - t;
+          anchorX = omt * omt * startPt.x + 2 * omt * t * ctrlX + t * t * endPt.x;
+          anchorY = omt * omt * startPt.y + 2 * omt * t * ctrlY + t * t * endPt.y;
+          const normalNudge = revExists ? 16 : (total > 1 ? 12 : 0);
+          initLblX = anchorX + nx * normalNudge;
+          initLblY = anchorY + ny * normalNudge;
         }
+
+        edgeCentersById.set(tr.id, { x: anchorX, y: anchorY });
 
         const baseMarker = tr.isUnresolved ? 'url(#arrowUnresolved)' : 'url(#arrowDefault)';
         el('path', { class: 'fsm-edge-hit', d }, g);
@@ -526,8 +765,23 @@
           'data-base-marker': baseMarker
         }, g);
 
-        drawEdgeLabel(g, lblX, lblY, buildEdgeLabelLines(tr));
+        const labelItems = buildEdgeLabelLines(tr);
+        if (labelItems.length > 0) {
+          const { bw, bh } = measureLabelBox(labelItems);
+          labelPlacements.push({
+            tr,
+            labelItems,
+            anchorX,
+            anchorY,
+            x: initLblX,
+            y: initLblY,
+            bw,
+            bh
+          });
+        }
 
+        g.addEventListener('mouseenter', () => setEdgeHovered(tr.id, true));
+        g.addEventListener('mouseleave', () => setEdgeHovered(tr.id, false));
         g.addEventListener('click', (e) => {
           e.stopPropagation();
           selectTransition(tr.id);
@@ -536,6 +790,70 @@
           e.stopPropagation();
           if (tr.loc) vscode.postMessage({ type: 'goToSource', loc: tr.loc, label: `${tr.from} → ${tr.to}` });
         });
+      });
+    }
+
+    // Resolve 2D overlaps among all labels and state bubbles
+    if (labelPlacements.length > 0) {
+      resolveLabelCollisions(labelPlacements, stateRects);
+    }
+
+    // Render resolved labels into the top-most #fsmLabelsLayer
+    for (const lp of labelPlacements) {
+      const lg = el('g', {
+        class: 'fsm-edge-label',
+        'data-id': lp.tr.id
+      }, labelsLayer);
+      labelElsById.set(lp.tr.id, lg);
+
+      const distMoved = Math.hypot(lp.x - lp.anchorX, lp.y - lp.anchorY);
+      if (distMoved > 14) {
+        const edgePt = rectEdgePoint(
+          { x: lp.x - lp.bw / 2, y: lp.y - lp.bh / 2, w: lp.bw, h: lp.bh },
+          lp.anchorX,
+          lp.anchorY,
+          0
+        );
+        el('line', {
+          class: 'fsm-label-leader',
+          x1: lp.anchorX.toFixed(1),
+          y1: lp.anchorY.toFixed(1),
+          x2: edgePt.x.toFixed(1),
+          y2: edgePt.y.toFixed(1)
+        }, lg);
+      }
+
+      const lineH = 12.5;
+      el('rect', {
+        class: 'fsm-edge-label-bg',
+        x: (lp.x - lp.bw / 2).toFixed(1),
+        y: (lp.y - lp.bh / 2).toFixed(1),
+        width: lp.bw.toFixed(1),
+        height: lp.bh.toFixed(1),
+        rx: 4
+      }, lg);
+
+      lp.labelItems.forEach((it, idx) => {
+        const t = el('text', {
+          class: 'fsm-edge-label-text' + (it.isComment ? ' comment' : ''),
+          x: lp.x.toFixed(1),
+          y: (lp.y - lp.bh / 2 + 13 + idx * lineH).toFixed(1),
+          'text-anchor': 'middle'
+        }, lg);
+        t.textContent = it.text;
+      });
+
+      expandBounds(lp.x - lp.bw / 2 - 12, lp.y - lp.bh / 2 - 12, lp.x + lp.bw / 2 + 12, lp.y + lp.bh / 2 + 12);
+
+      lg.addEventListener('mouseenter', () => setEdgeHovered(lp.tr.id, true));
+      lg.addEventListener('mouseleave', () => setEdgeHovered(lp.tr.id, false));
+      lg.addEventListener('click', (e) => {
+        e.stopPropagation();
+        selectTransition(lp.tr.id);
+      });
+      lg.addEventListener('dblclick', (e) => {
+        e.stopPropagation();
+        if (lp.tr.loc) vscode.postMessage({ type: 'goToSource', loc: lp.tr.loc, label: `${lp.tr.from} → ${lp.tr.to}` });
       });
     }
 
@@ -556,6 +874,7 @@
         'data-id': st.id,
         transform: `translate(${r.x.toFixed(1)}, ${r.y.toFixed(1)})`
       }, nodesLayer);
+      stateElsById.set(st.id, g);
 
       const tip = [st.name];
       if (st.encoding) tip.push(`encoding: ${st.encoding}`);
@@ -616,6 +935,17 @@
       });
     }
 
+    if (Number.isFinite(minX) && Number.isFinite(maxX)) {
+      contentBounds = {
+        minX: minX - 24,
+        minY: minY - 24,
+        width: Math.max(200, maxX - minX + 48),
+        height: Math.max(160, maxY - minY + 48)
+      };
+    } else {
+      contentBounds = { minX: 0, minY: 0, width: layout.width, height: layout.height };
+    }
+
     renderTransitionsTable();
     updateInspector();
     requestAnimationFrame(fitToView);
@@ -670,6 +1000,13 @@
     });
   }
 
+  if (tableFilter) {
+    tableFilter.addEventListener('input', (e) => {
+      filterQuery = e.target.value || '';
+      renderTransitionsTable();
+    });
+  }
+
   // Toolbar controls
   btnDir.addEventListener('click', () => {
     rankdir = rankdir === 'LR' ? 'TB' : 'LR';
@@ -679,6 +1016,13 @@
     showConditions = !showConditions;
     if (currentFsm) renderFsm(currentFsm, currentLayout, rankdir);
   });
+  if (btnHoverLabels) {
+    btnHoverLabels.addEventListener('click', () => {
+      hoverOnlyLabels = !hoverOnlyLabels;
+      btnHoverLabels.classList.toggle('active-toggle', hoverOnlyLabels);
+      svg.classList.toggle('hover-only-labels', hoverOnlyLabels);
+    });
+  }
   btnComments.addEventListener('click', () => {
     showComments = !showComments;
     if (currentFsm) renderFsm(currentFsm, currentLayout, rankdir);
@@ -703,7 +1047,7 @@
   document.getElementById('btnFsmFit').addEventListener('click', fitToView);
   document.getElementById('btnFsmZoomIn').addEventListener('click', () => {
     const rect = canvasWrap.getBoundingClientRect();
-    const cx = rect.width / 2, cy = rect.height / 2;
+    const cx = usableCanvasWidth() / 2, cy = rect.height / 2;
     const ns = Math.min(4, scale * 1.25);
     tx = cx - (cx - tx) * (ns / scale);
     ty = cy - (cy - ty) * (ns / scale);
@@ -712,7 +1056,7 @@
   });
   document.getElementById('btnFsmZoomOut').addEventListener('click', () => {
     const rect = canvasWrap.getBoundingClientRect();
-    const cx = rect.width / 2, cy = rect.height / 2;
+    const cx = usableCanvasWidth() / 2, cy = rect.height / 2;
     const ns = Math.max(0.08, scale / 1.25);
     tx = cx - (cx - tx) * (ns / scale);
     ty = cy - (cy - ty) * (ns / scale);
@@ -724,10 +1068,11 @@
   });
   document.getElementById('btnFsmExport').addEventListener('click', () => {
     if (!currentLayout) return;
+    const b = contentBounds || { minX: 0, minY: 0, width: currentLayout.width, height: currentLayout.height };
     const clone = svg.cloneNode(true);
-    clone.setAttribute('viewBox', `0 0 ${Math.ceil(currentLayout.width)} ${Math.ceil(currentLayout.height)}`);
-    clone.setAttribute('width', String(Math.ceil(currentLayout.width)));
-    clone.setAttribute('height', String(Math.ceil(currentLayout.height)));
+    clone.setAttribute('viewBox', `${Math.floor(b.minX)} ${Math.floor(b.minY)} ${Math.ceil(b.width)} ${Math.ceil(b.height)}`);
+    clone.setAttribute('width', String(Math.ceil(b.width)));
+    clone.setAttribute('height', String(Math.ceil(b.height)));
     const vp = clone.querySelector('#fsmViewport');
     if (vp) vp.setAttribute('transform', 'translate(0,0) scale(1)');
     const css = viewerCssText();

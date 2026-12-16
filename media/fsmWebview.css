@@ -235,15 +235,46 @@ button.active-toggle {
   opacity: 0.85;
 }
 
-.fsm-edge:hover .fsm-edge-path {
+.fsm-edge:hover .fsm-edge-path,
+.fsm-edge.hovered .fsm-edge-path {
   stroke: #ffd166;
   stroke-width: 2.6;
 }
 
+.fsm-edge-label {
+  cursor: pointer;
+  transition: opacity 0.14s ease;
+}
+
+.fsm-label-leader {
+  stroke: rgba(142, 164, 200, 0.45);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+  pointer-events: none;
+}
+
 .fsm-edge-label-bg {
-  fill: rgba(24, 28, 36, 0.9);
-  stroke: rgba(120, 136, 160, 0.45);
-  stroke-width: 0.8;
+  fill: rgba(20, 24, 32, 0.94);
+  stroke: rgba(120, 136, 160, 0.52);
+  stroke-width: 0.9;
+  transition: stroke 0.12s ease, fill 0.12s ease;
+}
+
+.fsm-edge-label.hovered .fsm-edge-label-bg,
+.fsm-edge-label.selected .fsm-edge-label-bg {
+  fill: rgba(28, 34, 46, 0.98);
+  stroke: #ffd166;
+  stroke-width: 1.4;
+}
+
+.fsm-edge-label.prev-hl .fsm-edge-label-bg {
+  stroke: #4fc1ff;
+  stroke-width: 1.2;
+}
+
+.fsm-edge-label.next-hl .fsm-edge-label-bg {
+  stroke: #4ec9b0;
+  stroke-width: 1.2;
 }
 
 .fsm-edge-label-text {
@@ -257,15 +288,50 @@ button.active-toggle {
   font-style: italic;
 }
 
+/* Hover-only transition labels mode */
+#fsmSvg.hover-only-labels .fsm-edge-label {
+  opacity: 0;
+  pointer-events: none;
+}
+
+#fsmSvg.hover-only-labels .fsm-edge-label.hovered,
+#fsmSvg.hover-only-labels .fsm-edge-label.selected,
+#fsmSvg.hover-only-labels .fsm-edge-label.prev-hl,
+#fsmSvg.hover-only-labels .fsm-edge-label.next-hl {
+  opacity: 1;
+  pointer-events: auto;
+}
+
 /* Selection & prev/next highlighting (DVT style) */
 .dimmed {
-  opacity: 0.2;
+  opacity: 0.18;
+}
+
+/* When a state or transition is selected, hide all unrelated transition conditions */
+#fsmSvg.has-selection .fsm-edge-label.dimmed {
+  opacity: 0;
+  pointer-events: none;
+}
+
+#fsmSvg.has-selection .fsm-edge-label.hovered {
+  opacity: 1;
+  pointer-events: auto;
 }
 
 .fsm-state.selected .fsm-state-shape {
   stroke: #ffd166;
   stroke-width: 3.2;
   filter: drop-shadow(0 0 8px rgba(255, 209, 102, 0.8));
+}
+
+@keyframes fsmPulseRing {
+  0% { filter: drop-shadow(0 0 2px rgba(255, 209, 102, 0.4)); }
+  50% { filter: drop-shadow(0 0 18px rgba(255, 209, 102, 1)); }
+  100% { filter: drop-shadow(0 0 8px rgba(255, 209, 102, 0.8)); }
+}
+
+.fsm-state.pulse-focus .fsm-state-shape {
+  animation: fsmPulseRing 0.85s ease-out;
 }
 
 .fsm-state.prev-hl .fsm-state-shape {
@@ -302,7 +368,7 @@ button.active-toggle {
   top: 0;
   right: 0;
   bottom: 0;
-  width: 340px;
+  width: 350px;
   max-width: 90vw;
   display: flex;
   flex-direction: column;
@@ -324,6 +390,27 @@ button.active-toggle {
   font-weight: 700;
 }
 
+#fsmTableFilterWrap {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--vscode-panel-border, #3c3c3c);
+  background: var(--vscode-sideBar-background, #252526);
+}
+
+#fsmTableFilter {
+  width: 100%;
+  padding: 4px 8px;
+  border-radius: 3px;
+  border: 1px solid var(--vscode-input-border, #3c3c3c);
+  background: var(--vscode-input-background, #1e1e1e);
+  color: var(--vscode-input-foreground, #d4d4d4);
+  font-size: 11.5px;
+  outline: none;
+}
+
+#fsmTableFilter:focus {
+  border-color: var(--vscode-focusBorder, #007fd4);
+}
+
 #fsmTableWrap {
   flex: 1;
   overflow-y: auto;
@@ -338,7 +425,7 @@ button.active-toggle {
 
 #fsmTable th,
 #fsmTable td {
-  padding: 5px 7px;
+  padding: 5px 6px;
   border-bottom: 1px solid rgba(128, 128, 128, 0.18);
   text-align: left;
   vertical-align: top;
@@ -351,7 +438,8 @@ button.active-toggle {
   font-family: var(--vscode-font-family, sans-serif);
   font-size: 10.5px;
   font-weight: 600;
-  opacity: 0.85;
+  opacity: 0.9;
+  z-index: 2;
 }
 
 #fsmTable td.num,
@@ -369,7 +457,36 @@ button.active-toggle {
 }
 
 #fsmTable tbody tr.selected {
+  background: rgba(255, 209, 102, 0.2);
+}
+
+#fsmTable tbody tr.state-related {
+  background: rgba(79, 193, 255, 0.1);
+}
+
+.fsm-table-state-chip {
+  padding: 1px 6px;
+  border-radius: 10px;
+  border: 1px solid rgba(86, 156, 214, 0.55);
+  background: rgba(32, 43, 56, 0.85);
+  color: #dceeff;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.fsm-table-state-chip:hover {
+  border-color: #ffd166;
   background: rgba(255, 209, 102, 0.18);
+  color: #ffffff;
+}
+
+.fsm-table-state-chip.active {
+  border-color: #ffd166;
+  background: rgba(255, 209, 102, 0.28);
+  color: #ffd166;
 }
 
 .fsm-table-empty {
