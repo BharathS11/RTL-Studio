@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.9.2 — Automatic VHDL Blackbox Stubs for Mixed-Language Verilog/SV Projects
+## 0.9.3 — Automatic VHDL Blackbox Stubs for Mixed-Language Verilog/SV Projects
 - **Mixed-Language VHDL Blackbox Stub Generator (`src/vhdlStubGen.js`):** Automatically parses VHDL entities, generics, ports, and dependent package integer constants (e.g. `C_DBUS_WIDTH-1 downto 0`) and generates temporary Verilog-2001/SV `(* blackbox *)` module stubs whenever a `.v`/`.sv` file instantiates VHDL entities from the project. Matches module, generic, and port names case-insensitively across the Verilog↔VHDL boundary and cleans up temporary stub files automatically.
 - **Integrated Across Linting, Schematics & Testbench Checks (`src/hdlDiagnostics.js`, `src/yosysRunner.js`, `src/slangTbRunner.js`, `src/extension.js`):**
   - `slang` diagnostics (`HdlDiagnosticsManager`) no longer report false `unknown module` errors on mixed-language Verilog testbenches (such as `tf64_pcie_trn.v` instantiating VHDL `tlpControl`, `bram_Control`, and `FIFO_wrapper`), and any diagnostics originating inside the temporary stub file are filtered out.
