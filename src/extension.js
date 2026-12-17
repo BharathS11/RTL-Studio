@@ -16,7 +16,8 @@ const { RtlProjectManager } = require('./projectManager');
 const { RtlStudioLogger } = require('./logger');
 const {
   promptToolchainSetupIfNeeded,
-  resolveEffectiveYosysPath
+  resolveEffectiveYosysPath,
+  runStandaloneToolInstaller
 } = require('./toolchainInstaller');
 const toolPaths = require('./toolPaths');
 const settingsStore = require('./settingsStore');
@@ -2043,6 +2044,15 @@ function activate(context) {
         }
       });
     }),
+    vscode.commands.registerCommand('rtlStudio.installVerible', async () => {
+      await runStandaloneToolInstaller(context, 'verible', {
+        logger,
+        onConfigured: async () => {
+          captureSettingsIntoFile(projectManager);
+          configProvider.refresh();
+        }
+      });
+    }),
     vscode.commands.registerCommand('rtlStudio.checkForUpdates', async () => {
       await checkForUpdates(context, { logger, force: true });
     })
@@ -2070,6 +2080,8 @@ function activate(context) {
     const extraDirs = [
       tc && tc.yosys && path.isAbsolute(tc.yosys) ? path.dirname(tc.yosys) : '',
       tc && tc.slang && path.isAbsolute(tc.slang) ? path.dirname(tc.slang) : '',
+      home ? path.join(home, 'verible', 'bin') : '',
+      home ? path.join(home, '.rtl-studio', 'verible', 'bin') : '',
       '/opt/homebrew/bin',
       '/usr/local/bin',
       home ? path.join(home, 'oss-cad-suite', 'bin') : '',
@@ -2190,7 +2202,13 @@ function activate(context) {
     const cfg = vscode.workspace.getConfiguration('rtlStudio');
     const bin = resolveOptionalBin(cfg.get('veribleFormatPath', ''), 'verible-verilog-format');
     if (!bin) {
-      vscode.window.showWarningMessage('verible-verilog-format not found. Install Verible (macOS: brew install verible, or from chipsalliance/verible releases) or set rtlStudio.veribleFormatPath.');
+      const pick = await vscode.window.showWarningMessage(
+        'verible-verilog-format not found. Run Install Dependencies / Install Verible or set rtlStudio.veribleFormatPath.',
+        'Install Verible'
+      );
+      if (pick === 'Install Verible') {
+        await vscode.commands.executeCommand('rtlStudio.installVerible');
+      }
       return;
     }
     try {
@@ -2216,7 +2234,13 @@ function activate(context) {
     const cfg = vscode.workspace.getConfiguration('rtlStudio');
     const bin = resolveOptionalBin(cfg.get('veribleLintPath', ''), 'verible-verilog-lint');
     if (!bin) {
-      vscode.window.showWarningMessage('verible-verilog-lint not found. Install Verible (macOS: brew install verible, or from chipsalliance/verible releases) or set rtlStudio.veribleLintPath.');
+      const pick = await vscode.window.showWarningMessage(
+        'verible-verilog-lint not found. Run Install Dependencies / Install Verible or set rtlStudio.veribleLintPath.',
+        'Install Verible'
+      );
+      if (pick === 'Install Verible') {
+        await vscode.commands.executeCommand('rtlStudio.installVerible');
+      }
       return;
     }
     const filePath = editor.document.uri.fsPath;
@@ -2240,7 +2264,7 @@ function activate(context) {
 
   // --- v0.10.0 Track 2: Built-In Read-Only MCP Server (127.0.0.1) ---
   const buildMcpRouter = () => new McpRouter({
-    serverVersion: '0.10.1',
+    serverVersion: '0.10.2',
     workspaceRoots: [primaryRoot, ...projectManager.getResolvedSourceFolders().map(sf => sf.absPath)].filter(Boolean),
     handlers: {
       rtl_list_projects: async () => ({

@@ -37,7 +37,7 @@ When you reload VS Code and open a workspace, RTLStudio automatically checks whe
 4. Standard locations (`~/Documents/oss-cad-suite`, `/opt/oss-cad-suite`, `/usr/local/oss-cad-suite`)
 
 If OSS CAD Suite is not found, RTLStudio prompts you with three options:
-- **Install Dependencies** — opens a folder picker defaulting to your home directory (`/home/<username>` on Linux, `/Users/<username>` on macOS, `%USERPROFILE%` on Windows), then runs the bundled installers **in order** — OSS CAD Suite (`scripts/install-deps.*`), GHDL (`scripts/install-ghdl.*`), and Graphviz (`scripts/install-dot.*`). Before each step, RTLStudio checks whether that tool is already installed; if it is, you are asked whether to **Reinstall** it or **Skip** it. Each tool path is recorded automatically in the corresponding Global Setting (`rtlStudio.yosysPath`, `rtlStudio.ghdlPath`, `rtlStudio.dotPath`).
+- **Install Dependencies** — opens a folder picker defaulting to your home directory (`/home/<username>` on Linux, `/Users/<username>` on macOS, `%USERPROFILE%` on Windows), then runs the bundled installers **in order** — OSS CAD Suite (`scripts/install-deps.*`), GHDL (`scripts/install-ghdl.*`), Graphviz (`scripts/install-dot.*`), and Verible (`scripts/install-verible.*`). Before each step, RTLStudio checks whether that tool is already installed; if it is, you are asked whether to **Reinstall** it or **Skip** it. Each tool path is recorded automatically in the corresponding Global Setting (`rtlStudio.yosysPath`, `rtlStudio.ghdlPath`, `rtlStudio.dotPath`, `rtlStudio.veribleFormatPath`, `rtlStudio.veribleLintPath`).
 - **Locate Existing...** — lets you select an existing `oss-cad-suite` directory, its `bin/` folder, or the `yosys` binary directly.
 - **Later** — dismisses the startup prompt (you can re-run setup anytime via **Install / Locate Toolchain** in the sidebar).
 
@@ -48,39 +48,43 @@ You can also install the toolchain directly from a terminal:
 
 **Full orchestrated installation (recommended):**
 ```bash
-# macOS / Linux — installs to ~/oss-cad-suite, ~/ghdl, ~/graphviz by default
+# macOS / Linux — installs to ~/oss-cad-suite, ~/ghdl, ~/graphviz, ~/verible by default
 bash scripts/install-deps.sh --with-vaporview
 bash scripts/install-ghdl.sh
 bash scripts/install-dot.sh
+bash scripts/install-verible.sh
 ```
 
 ```powershell
-# Windows PowerShell — installs to %USERPROFILE%\oss-cad-suite, %USERPROFILE%\ghdl, %USERPROFILE%\graphviz
+# Windows PowerShell — installs to %USERPROFILE%\oss-cad-suite, %USERPROFILE%\ghdl, %USERPROFILE%\graphviz, %USERPROFILE%\verible
 powershell -ExecutionPolicy Bypass -File scripts\install-deps.ps1 -WithVaporView
 powershell -ExecutionPolicy Bypass -File scripts\install-ghdl.ps1
 powershell -ExecutionPolicy Bypass -File scripts\install-dot.ps1
+powershell -ExecutionPolicy Bypass -File scripts\install-verible.ps1
 ```
 
-The OSS CAD Suite installer (`install-deps.ps1` / `install-deps.sh`) downloads the latest YosysHQ release and configures `rtlStudio.yosysPath` and `rtlStudio.slangPath`. The GHDL and Graphviz installers use **pinned versions** (GHDL 6.1.0, Graphviz 16.1.2) but can be overridden to test candidate releases before users download them:
+The OSS CAD Suite installer (`install-deps.ps1` / `install-deps.sh`) downloads the latest YosysHQ release and configures `rtlStudio.yosysPath` and `rtlStudio.slangPath`. The GHDL, Graphviz, and Verible installers use **pinned versions** (GHDL 6.1.0, Graphviz 16.1.2, Verible `v0.0-4318-g18044dc8`) and can be overridden to test candidate releases before users download them:
 
 ```bash
 # macOS / Linux — override the pinned versions
 bash scripts/install-ghdl.sh --ghdl-version 6.1.0
 bash scripts/install-dot.sh --graphviz-version 16.1.2
+bash scripts/install-verible.sh --verible-version v0.0-4318-g18044dc8
 ```
 
 ```powershell
 # Windows PowerShell — override the pinned versions
 powershell -ExecutionPolicy Bypass -File scripts\install-ghdl.ps1 -GhdlVersion 6.1.0
 powershell -ExecutionPolicy Bypass -File scripts\install-dot.ps1 -GraphvizVersion 16.1.2
+powershell -ExecutionPolicy Bypass -File scripts\install-verible.ps1 -VeribleVersion v0.0-4318-g18044dc8
 ```
 
-Each installer prints the discovered binary location (`RTL_STUDIO_GHDL_PATH=` / `RTL_STUDIO_DOT_PATH=`) which RTLStudio records in the corresponding Global Setting.
+Each installer prints the discovered binary location (`RTL_STUDIO_GHDL_PATH=` / `RTL_STUDIO_DOT_PATH=` / `RTL_STUDIO_VERIBLE_FORMAT_PATH=`) which RTLStudio records in the corresponding Global Setting.
 
 ### Verifying Your Setup
 1. Click the **RTL Studio** icon in the Activity Bar (or click the **gear icon** in the top-right title bar of any HDL editor).
 2. Expand **Extension Settings & Configuration** at the bottom of the sidebar.
-3. Click **Verify Setup**. Confirm that `yosys`, `slang`, `dot (Graphviz)`, `ghdl`, and **VaporView (waveforms)** all report green checkmarks (`✓`).
+3. Click **Verify Setup**. Confirm that `yosys`, `slang`, `dot (Graphviz)`, `ghdl`, `verible-verilog-format`, `verible-verilog-lint`, and **VaporView (waveforms)** all report green checkmarks (`✓`).
 
 > **Note:** On Windows, the `yosys -m ghdl` check is reported as an informational (amber) status, not a failure. The Yosys GHDL plugin is only shipped by the OSS CAD Suite for `linux-x64` and `darwin-arm64`; on Windows, VHDL schematics use RTLStudio's structural elaboration fallback.
 

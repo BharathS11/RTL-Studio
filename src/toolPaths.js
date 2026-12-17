@@ -71,12 +71,14 @@ function knownInstallDirs() {
     path.join(home, 'oss-cad-suite', 'bin'),
     path.join(home, 'Documents', 'oss-cad-suite', 'bin'),
     path.join(home, '.rtl-studio', 'oss-cad-suite', 'bin'),
-    // Standalone GHDL / Graphviz installs from scripts/install-ghdl.{ps1,sh}
-    // and scripts/install-dot.{ps1,sh}.
+    // Standalone GHDL / Graphviz / Verible installs from scripts/install-{ghdl,dot,verible}.{ps1,sh}.
     path.join(home, 'ghdl', 'bin'),
     path.join(home, 'graphviz', 'bin'),
+    path.join(home, 'verible', 'bin'),
     path.join(home, '.rtl-studio', 'ghdl', 'bin'),
     path.join(home, '.rtl-studio', 'graphviz', 'bin'),
+    path.join(home, '.rtl-studio', 'verible', 'bin'),
+    path.join(home, '.local', 'bin'),
     path.join('/opt', 'oss-cad-suite', 'bin'),
     path.join('/usr', 'local', 'oss-cad-suite', 'bin')
   ];

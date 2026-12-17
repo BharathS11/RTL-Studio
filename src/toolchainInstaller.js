@@ -216,12 +216,12 @@ async function saveDetectedToolchainPaths(yosysPath, { logger, overwrite = false
  * argument when testing a candidate build.
  *
  * @param {object} context Extension context (for extensionUri / globalState).
- * @param {string} tool 'ghdl' or 'dot'.
+ * @param {string} tool 'ghdl', 'dot', or 'verible'.
  * @param {object} opts { logger, onConfigured, installDir, toolVersion }.
  * @returns {Promise<string|null>} Installed tool binary path, or null on failure/cancel.
  */
 async function runStandaloneToolInstaller(context, tool, { logger, onConfigured, installDir, toolVersion } = {}) {
-  if (tool !== 'ghdl' && tool !== 'dot') {
+  if (tool !== 'ghdl' && tool !== 'dot' && tool !== 'verible') {
     vscode.window.showErrorMessage(`Unsupported tool for the standalone installer: ${tool}`);
     return null;
   }
@@ -246,11 +246,15 @@ async function runStandaloneToolInstaller(context, tool, { logger, onConfigured,
     ? ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', scriptPath, '-InstallDir', targetDir]
     : [scriptPath, targetDir];
   if (toolVersion) {
-    args.push(isWin ? `-${tool === 'ghdl' ? 'Ghdl' : 'Graphviz'}Version` : `--${tool === 'ghdl' ? 'ghdl' : 'graphviz'}-version`, toolVersion);
+    const flagName = tool === 'ghdl' ? 'ghdl' : tool === 'verible' ? 'verible' : 'graphviz';
+    const psName = tool === 'ghdl' ? 'Ghdl' : tool === 'verible' ? 'Verible' : 'Graphviz';
+    args.push(isWin ? `-${psName}Version` : `--${flagName}-version`, toolVersion);
   }
 
-  const label = tool === 'ghdl' ? 'GHDL' : 'Graphviz (dot)';
-  const envKey = `RTL_STUDIO_${tool.toUpperCase()}_PATH=`;
+  const label = tool === 'ghdl' ? 'GHDL' : tool === 'verible' ? 'Verible' : 'Graphviz (dot)';
+  const envKey = tool === 'verible'
+    ? 'RTL_STUDIO_VERIBLE_FORMAT_PATH='
+    : `RTL_STUDIO_${tool.toUpperCase()}_PATH=`;
 
   if (logger) {
     logger.info(`Installing ${label} into ${targetDir}...`);
@@ -264,7 +268,11 @@ async function runStandaloneToolInstaller(context, tool, { logger, onConfigured,
       { cmd: isWin ? 'powershell.exe' : 'bash', args, cwd: extRoot, logger, envKey, label }
     );
 
-    await updateToolPathSetting(tool, installedPath, logger);
+    if (tool === 'verible') {
+      await updateVeriblePathSettings(installedPath, logger);
+    } else {
+      await updateToolPathSetting(tool, installedPath, logger);
+    }
     if (onConfigured) await onConfigured(installedPath);
     vscode.window.showInformationMessage(`RTL Studio ${label} installed and configured: ${installedPath}`);
     return installedPath;
@@ -283,7 +291,7 @@ async function promptInstallDirectory(tool) {
   if (typeof vscode.window.showOpenDialog !== 'function') {
     return defaultDir;
   }
-  const label = tool === 'ghdl' ? 'GHDL' : 'Graphviz';
+  const label = tool === 'ghdl' ? 'GHDL' : tool === 'verible' ? 'Verible' : 'Graphviz';
   const picked = await vscode.window.showOpenDialog({
     defaultUri: vscode.Uri.file(defaultDir),
     canSelectFiles: false,
@@ -389,11 +397,32 @@ async function updateToolPathSetting(tool, toolPath, logger) {
   if (logger) logger.info(`Recorded ${key}=${toolPath} in Global Settings.`);
 }
 
+/** Record Verible formatter and sibling linter paths in Global Settings. */
+async function updateVeriblePathSettings(formatPath, logger) {
+  if (!formatPath) return;
+  const cfg = vscode.workspace.getConfiguration('rtlStudio');
+  const target = (vscode.ConfigurationTarget && vscode.ConfigurationTarget.Global) || 1;
+  if (typeof cfg.update === 'function') {
+    await cfg.update('veribleFormatPath', formatPath, target);
+  }
+  if (logger) logger.info(`Recorded veribleFormatPath=${formatPath} in Global Settings.`);
+  const lintExe = toolPaths.exeName('verible-verilog-lint');
+  const siblingLint = path.join(path.dirname(formatPath), lintExe);
+  if (fs.existsSync(siblingLint)) {
+    if (typeof cfg.update === 'function') {
+      await cfg.update('veribleLintPath', siblingLint, target);
+    }
+    if (logger) logger.info(`Recorded veribleLintPath=${siblingLint} in Global Settings.`);
+  }
+}
+
 /** True when `bin` runs successfully with the tool's version flag. */
 function isToolRunnable(bin, tool) {
   return new Promise((resolve) => {
     if (!bin || !fs.existsSync(bin)) { resolve(false); return; }
-    const args = tool === 'ghdl' ? ['--version'] : ['-V'];
+    const args = (tool === 'ghdl' || tool === 'verible' || tool === 'verible-verilog-format' || tool === 'verible-verilog-lint')
+      ? ['--version']
+      : ['-V'];
     execFile(bin, args, { timeout: 8000, env: toolPaths.buildToolEnv({ binDir: toolPaths.binDirOf(bin) }) }, (err) => {
       resolve(!err);
     });
@@ -407,26 +436,32 @@ function isToolRunnable(bin, tool) {
  */
 async function findInstalledTool(tool, yosysHint) {
   const cfg = vscode.workspace.getConfiguration('rtlStudio');
-  const configured = cfg.get(`${tool}Path`, '') || '';
-  const exe = toolPaths.exeName(tool);
+  const binTool = tool === 'verible' ? 'verible-verilog-format' : tool;
+  const settingKey = tool === 'verible' ? 'veribleFormatPath' : `${tool}Path`;
+  const configured = cfg.get(settingKey, '') || '';
+  const exe = toolPaths.exeName(binTool);
   const seen = new Set();
   const candidates = [];
   const push = (value) => {
     if (value && !seen.has(value)) { seen.add(value); candidates.push(value); }
   };
 
-  const fromSetting = toolPaths.resolveExecutableInPath(tool, configured);
+  const fromSetting = toolPaths.resolveExecutableInPath(binTool, configured);
   if (fromSetting) push(fromSetting);
   if (yosysHint) {
     const sibling = toolPaths.binDirOf(toolPaths.resolveExecutableInPath('yosys', yosysHint));
     if (sibling) push(path.join(sibling, exe));
   }
   for (const dir of toolPaths.knownInstallDirs()) push(path.join(dir, exe));
+  if (tool === 'verible') {
+    push(path.join('/opt/homebrew/bin', exe));
+    push(path.join('/usr/local/bin', exe));
+  }
 
   for (const cand of candidates) {
     if (await isToolRunnable(cand, tool)) return cand;
   }
-  const onPath = toolPaths.findOnPath(tool);
+  const onPath = toolPaths.findOnPath(binTool);
   if (onPath && await isToolRunnable(onPath, tool)) return onPath;
   return '';
 }
@@ -470,7 +505,8 @@ async function runFullToolchainInstall(context, { logger, onConfigured } = {}) {
   const steps = [
     { tool: 'yosys', label: 'OSS CAD Suite', script: 'install-deps', envKey: 'RTL_STUDIO_YOSYS_PATH=' },
     { tool: 'ghdl', label: 'GHDL', script: 'install-ghdl', envKey: 'RTL_STUDIO_GHDL_PATH=' },
-    { tool: 'dot', label: 'Graphviz', script: 'install-dot', envKey: 'RTL_STUDIO_DOT_PATH=' }
+    { tool: 'dot', label: 'Graphviz', script: 'install-dot', envKey: 'RTL_STUDIO_DOT_PATH=' },
+    { tool: 'verible', label: 'Verible', script: 'install-verible', envKey: 'RTL_STUDIO_VERIBLE_FORMAT_PATH=' }
   ];
 
   const results = {};
@@ -520,6 +556,8 @@ async function runFullToolchainInstall(context, { logger, onConfigured } = {}) {
       if (step.tool === 'yosys') {
         // The suite also provides slang; record every tool it ships.
         await saveDetectedToolchainPaths(discovered, { logger, overwrite: true });
+      } else if (step.tool === 'verible') {
+        await updateVeriblePathSettings(discovered, logger);
       } else {
         await updateToolPathSetting(step.tool, discovered, logger);
       }
@@ -642,8 +680,8 @@ async function promptToolchainSetupIfNeeded(context, { getYosysPath, logger, onC
   }
 
   const message = detected
-    ? `RTL Studio toolchain is configured (${detected}). Reinstall OSS CAD Suite (yosys, slang, dot, ghdl) or point to a different location?`
-    : `RTL Studio requires OSS CAD Suite (yosys, slang, dot, and ghdl for VHDL linting/schematics). Install dependencies now (default: ${os.homedir()}/oss-cad-suite) or locate an existing installation?`;
+    ? `RTL Studio toolchain is configured (${detected}). Reinstall dependencies (yosys, slang, dot, ghdl, verible) or point to a different location?`
+    : `RTL Studio requires OSS CAD Suite (yosys, slang, dot), GHDL, and Verible (SV formatting/style lint). Install dependencies now (default: ${os.homedir()}) or locate an existing installation?`;
 
   const choice = await vscode.window.showInformationMessage(
     message,
@@ -656,7 +694,7 @@ async function promptToolchainSetupIfNeeded(context, { getYosysPath, logger, onC
     if (context && context.globalState) {
       await context.globalState.update('rtlStudio.toolchainPromptDismissed', false);
     }
-    // Run the full dependency install: OSS CAD Suite, then GHDL, then Graphviz.
+    // Run the full dependency install: OSS CAD Suite, GHDL, Graphviz, then Verible.
     const yosysPath = await runFullToolchainInstall(context, { logger, onConfigured });
     return { status: yosysPath ? 'installed' : 'failed', yosysPath };
   }

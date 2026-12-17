@@ -371,11 +371,23 @@ async function verifyToolchainSetup() {
   const yosysPath = resolveEffectiveYosysPath(toolchain.yosys);
   const suiteEnv = toolPaths.buildToolEnv({ binDir: toolPaths.binDirOf(yosysPath) });
   const ghdlPlugin = toolPaths.ghdlYosysPluginPath(yosysPath);
+  const resolveVeribleBin = (settingKey, binName) => {
+    const resolved = toolPaths.resolveToolPath(binName, cfg.get(settingKey, ''), yosysPath);
+    if (resolved && toolPaths.isExplicitPath(resolved)) return resolved;
+    const exe = toolPaths.exeName(binName);
+    for (const dir of ['/opt/homebrew/bin', '/usr/local/bin']) {
+      const cand = path.join(dir, exe);
+      if (fs.existsSync(cand)) return cand;
+    }
+    return resolved;
+  };
   const checks = [
     { name: 'yosys', path: yosysPath, args: ['-V'], env: suiteEnv },
     { name: 'slang', path: toolPaths.resolveToolPath('slang', toolchain.slang, yosysPath), args: ['--version'], env: suiteEnv },
     { name: 'dot (Graphviz)', path: toolPaths.resolveToolPath('dot', toolchain.dot, yosysPath), args: ['-V'], env: suiteEnv },
-    { name: 'ghdl (VHDL)', path: toolPaths.resolveToolPath('ghdl', toolchain.ghdl, yosysPath), args: ['--version'], env: suiteEnv }
+    { name: 'ghdl (VHDL)', path: toolPaths.resolveToolPath('ghdl', toolchain.ghdl, yosysPath), args: ['--version'], env: suiteEnv },
+    { name: 'verible-verilog-format', path: resolveVeribleBin('veribleFormatPath', 'verible-verilog-format'), args: ['--version'], env: suiteEnv },
+    { name: 'verible-verilog-lint', path: resolveVeribleBin('veribleLintPath', 'verible-verilog-lint'), args: ['--version'], env: suiteEnv }
   ];
   const results = [];
   for (const c of checks) {
@@ -412,6 +424,7 @@ async function verifyToolchainSetup() {
 
 const GLOBAL_TOOL_KEYS = new Set([
   'yosysPath', 'slangPath', 'ghdlPath', 'dotPath',
+  'veribleFormatPath', 'veribleLintPath',
   'enableLinting', 'lintOnOpen', 'showCodeLenses', 'hideClkRstByDefault',
   ...TOOL_ARG_KEYS
 ]);

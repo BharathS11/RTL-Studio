@@ -57,12 +57,13 @@ RTL Studio relies on open-source HDL tools from the **YosysHQ OSS CAD Suite** fo
 | — `slang` | `12.1.0` | Non-synthesizable SV/Verilog testbench AST schematics & project-wide linting |
 | — `dot` (Graphviz) | Not bundled in the latest suite — install separately with `scripts/install-dot.{ps1,sh}` (pinned **16.1.2**) or from `PATH` | Landscape (`rankdir=LR`) schematic graph layout |
 | — `ghdl` (VHDL prerequisite) | Not bundled in the latest suite — install separately with `scripts/install-ghdl.{ps1,sh}` (pinned **6.1.0**) or from `PATH` | Required for VHDL (`--std=08`) linting, testbench checks, and `yosys -m ghdl` VHDL schematics |
+| — `verible` (`verible-verilog-format` & `verible-verilog-lint`) | Installed via `scripts/install-verible.{ps1,sh}` (pinned **v0.0-4318-g18044dc8**, prebuilt macOS / Linux x86_64 & arm64 / Windows x64) or from `PATH` | SystemVerilog/Verilog document formatting and style linting |
 
 > **Note:** The Yosys GHDL plugin (`ghdl.so`) is only shipped by the OSS CAD Suite for `linux-x64` and `darwin-arm64`. On Windows, `yosys -m ghdl` is unavailable, so VHDL schematics use RTLStudio's structural elaboration fallback. The **Verify Setup** check reports this as informational rather than an error.
 
-### Automated Dependency Installation (OSS CAD Suite, GHDL, Graphviz & VaporView)
+### Automated Dependency Installation (OSS CAD Suite, GHDL, Graphviz, Verible & VaporView)
 On first launch, RTLStudio checks whether `yosys` is already installed (configured path, `~/oss-cad-suite/bin/yosys`, `PATH`, or standard locations). If not found, it prompts you to either:
-- **Install Dependencies** — asks you to pick an installation folder (defaulting to your home directory, e.g., `/home/<username>` on Linux or `/Users/<username>` on macOS), then runs the bundled installers **in order** — OSS CAD Suite (`scripts/install-deps.*`), GHDL (`scripts/install-ghdl.*`), and Graphviz (`scripts/install-dot.*`) — and records each tool path automatically. Before each step, RTLStudio checks whether that tool is already installed; if it is, you are asked whether to **Reinstall** it or **Skip** it, so a working installation is never overwritten without your consent.
+- **Install Dependencies** — asks you to pick an installation folder (defaulting to your home directory, e.g., `/home/<username>` on Linux or `/Users/<username>` on macOS), then runs the bundled installers **in order** — OSS CAD Suite (`scripts/install-deps.*`), GHDL (`scripts/install-ghdl.*`), Graphviz (`scripts/install-dot.*`), and Verible (`scripts/install-verible.*`) — and records each tool path automatically. Before each step, RTLStudio checks whether that tool is already installed; if it is, you are asked whether to **Reinstall** it or **Skip** it, so a working installation is never overwritten without your consent.
 - **Locate Existing...** — lets you select an existing `oss-cad-suite` folder or `yosys` binary on disk.
 
 The same orchestrated flow is available from the sidebar (**Install / Locate Toolchain**).
@@ -77,30 +78,34 @@ bash scripts/install-deps.sh --with-vaporview
 powershell -ExecutionPolicy Bypass -File scripts\install-deps.ps1 -WithVaporView
 ```
 
-### Standalone GHDL & Graphviz Installers (Pinned Releases)
-The latest OSS CAD Suite no longer bundles `ghdl` and `dot`, so they are installed
+### Standalone GHDL, Graphviz & Verible Installers (Pinned Releases)
+The latest OSS CAD Suite does not bundle `ghdl`, `dot`, or `verible`, so they are installed
 separately from **pinned** releases. Each installer has a version constant at the
 top of the script; override it to test a candidate release before it becomes the
 default all users download:
 
 ```bash
-# macOS / Linux — installs to ~/ghdl and ~/graphviz by default
+# macOS / Linux — installs to ~/ghdl, ~/graphviz, and ~/verible by default
 bash scripts/install-ghdl.sh                    # pinned GHDL 6.1.0
 bash scripts/install-ghdl.sh --ghdl-version 6.1.0
 bash scripts/install-dot.sh                     # pinned Graphviz 16.1.2
 bash scripts/install-dot.sh --graphviz-version 16.1.2
+bash scripts/install-verible.sh                 # pinned Verible v0.0-4318-g18044dc8
+bash scripts/install-verible.sh --verible-version v0.0-4318-g18044dc8
 ```
 ```powershell
-# Windows — installs to %USERPROFILE%\ghdl and %USERPROFILE%\graphviz
+# Windows — installs to %USERPROFILE%\ghdl, %USERPROFILE%\graphviz, and %USERPROFILE%\verible
 powershell -ExecutionPolicy Bypass -File scripts\install-ghdl.ps1
 powershell -ExecutionPolicy Bypass -File scripts\install-ghdl.ps1 -GhdlVersion 6.1.0
 powershell -ExecutionPolicy Bypass -File scripts\install-dot.ps1
 powershell -ExecutionPolicy Bypass -File scripts\install-dot.ps1 -GraphvizVersion 16.1.2
+powershell -ExecutionPolicy Bypass -File scripts\install-verible.ps1
+powershell -ExecutionPolicy Bypass -File scripts\install-verible.ps1 -VeribleVersion v0.0-4318-g18044dc8
 ```
 
 The installers print the installed binary location (`RTL_STUDIO_GHDL_PATH=` /
-`RTL_STUDIO_DOT_PATH=`) and RTLStudio records it in the `rtlStudio.ghdlPath` /
-`rtlStudio.dotPath` Global Settings. They are invoked automatically as part of
+`RTL_STUDIO_DOT_PATH=` / `RTL_STUDIO_VERIBLE_FORMAT_PATH=`) and RTLStudio records it in the `rtlStudio.ghdlPath` /
+`rtlStudio.dotPath` / `rtlStudio.veribleFormatPath` & `rtlStudio.veribleLintPath` Global Settings. They are invoked automatically as part of
 the orchestrated **Install / Locate Toolchain** flow. On macOS/Linux, Graphviz is
 built from the pinned source tarball; if no build tooling is available the
 installer falls back to the system package manager (which does not honor the
@@ -145,8 +150,8 @@ Configure RTLStudio via **Settings (`Cmd+,`) → Extensions → RTLStudio**:
 | `rtlStudio.enableExternalLsp` | `true` | Auto-start external HDL LSP servers (`slang-server`, `vhdl_ls`) when installed (Global Setting). |
 | `rtlStudio.slangServerPath` | `""` | Path to `slang-server` binary; leave empty to auto-detect on `PATH` (Global Setting). |
 | `rtlStudio.vhdlLsPath` | `""` | Path to `vhdl_ls` binary; leave empty to auto-detect on `PATH` (Global Setting). |
-| `rtlStudio.veribleFormatPath` | `""` | Path to `verible-verilog-format` binary; leave empty to auto-detect on `PATH` (Global Setting). |
-| `rtlStudio.veribleLintPath` | `""` | Path to `verible-verilog-lint` binary; leave empty to auto-detect on `PATH` (Global Setting). |
+| `rtlStudio.veribleFormatPath` | `""` | Path to `verible-verilog-format` binary; leave empty to auto-detect in `~/verible/bin` or on `PATH` (Global Setting). |
+| `rtlStudio.veribleLintPath` | `""` | Path to `verible-verilog-lint` binary; leave empty to auto-detect in `~/verible/bin` or on `PATH` (Global Setting). |
 | `rtlStudio.mcp.enabled` | `false` | Auto-start the localhost-only (`127.0.0.1`) MCP server on activation (Global Setting). |
 | `rtlStudio.mcp.port` | `0` | TCP port for the built-in MCP server (`0` picks an ephemeral port) (Global Setting). |
 | `rtlStudio.mcp.requireAuth` | `true` | Require Bearer token auth for HTTP requests to the built-in MCP server (Global Setting). |
