@@ -306,10 +306,10 @@ test('resolvePythonBinary with minMinor: 10 avoids Python 3.9 and selects 3.10+'
   assert.ok(pyBin && pyBin !== '/usr/bin/python3', `expected Python 3.10+, got ${pyBin}`);
 });
 
-test('package.json manifest and grammar files are valid for v0.12.1 PipelineC & Pypeline', () => {
+test('package.json manifest and grammar files are valid for v0.12.2 PipelineC & Pypeline', () => {
   const root = path.resolve(__dirname, '..');
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '0.12.1');
+  assert.equal(pkg.version, '0.12.2');
 
   const langIds = new Set(pkg.contributes.languages.map(l => l.id));
   assert.ok(langIds.has('pipelinec'));

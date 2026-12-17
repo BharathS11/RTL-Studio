@@ -156,20 +156,20 @@ fi
 step "Building Google XLS core tools with ${BAZEL_BIN} (this first-time C++ build may take 15-30 minutes)..."
 cd "${SRC_DIR}"
 "${BAZEL_BIN}" build -c opt \
-  //xls/dslx/interpreter:interpreter_main \
+  //xls/dslx:interpreter_main \
   //xls/dslx/ir_convert:ir_converter_main \
   //xls/tools:opt_main \
   //xls/tools:codegen_main \
-  //xls/dslx/fmt:dslx_fmt \
+  //xls/dslx:dslx_fmt \
   //xls/dslx/lsp:dslx_ls
 
 step "Copying built XLS binaries into ${BIN_DIR}..."
 for rel in \
-  bazel-bin/xls/dslx/interpreter/interpreter_main \
+  bazel-bin/xls/dslx/interpreter_main \
   bazel-bin/xls/dslx/ir_convert/ir_converter_main \
   bazel-bin/xls/tools/opt_main \
   bazel-bin/xls/tools/codegen_main \
-  bazel-bin/xls/dslx/fmt/dslx_fmt \
+  bazel-bin/xls/dslx/dslx_fmt \
   bazel-bin/xls/dslx/lsp/dslx_ls; do
   if [ -f "${SRC_DIR}/${rel}" ]; then
     cp -f "${SRC_DIR}/${rel}" "${BIN_DIR}/"

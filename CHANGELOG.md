@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.12.2 — Fix Google XLS Bazel Target Paths on macOS
+- **Fix (Bazel Targets in `scripts/install-xls.sh`):** Updated the Bazel build targets and `bazel-bin/` copy paths for `interpreter_main` (`//xls/dslx:interpreter_main`) and `dslx_fmt` (`//xls/dslx:dslx_fmt`) to match `google/xls`'s actual `xls/dslx/BUILD` layout.
+- **Tests:** Added regression assertion in `test/xlsSupport.test.js` verifying all 6 Bazel targets in `scripts/install-xls.sh`.
+
 ## 0.12.1 — Fix Google XLS Installer Output Logging & macOS Bazel Build Fallback
 - **Fix (Missing Output Channel Logs During XLS Install, `src/extension.js`):** Passed `{ logger, onConfigured }` instead of raw `logger` to `runStandaloneToolInstaller(context, 'xls', ...)` so installer commands, live progress, and errors stream directly to **Output → RTL Studio** and automatically refresh settings/LSP on completion.
 - **Fix (macOS Support in `scripts/install-xls.sh`):** Google XLS only publishes prebuilt `linux-x64.tar.gz` tarballs on GitHub Releases. `scripts/install-xls.sh` now prepends `/opt/homebrew/bin:/usr/local/bin` to `PATH`, creates `xls/` inside the selected folder, uses redirect-based tag resolution on Linux to avoid GitHub API rate limits, falls back on macOS/Linux-arm64 to building the 6 core XLS binaries (`interpreter_main`, `ir_converter_main`, `opt_main`, `codegen_main`, `dslx_fmt`, `dslx_ls`) from source via `bazelisk` (auto-installing `bazelisk` via Homebrew when available), and prints errors to `stderr` so failure reasons appear in VS Code notifications.
