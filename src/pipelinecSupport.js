@@ -777,9 +777,17 @@ function resolvePipelinecExecutable(configuredPath = '') {
  * sets `OSS_CAD_SUITE` when `yosysPath` lives inside an OSS CAD Suite installation,
  * and adds `<repoRoot>/src` + `<repoRoot>/include` to `PYTHONPATH` for Pypeline imports.
  */
-function buildPipelinecEnv(baseEnv, { repoRoot = '', yosysPath = '' } = {}) {
+function buildPipelinecEnv(baseEnv, { repoRoot = '', yosysPath = '', pythonPath = '' } = {}) {
   const sep = process.platform === 'win32' ? ';' : ':';
   const env = { ...(baseEnv || process.env) };
+
+  if (pythonPath && path.isAbsolute(pythonPath)) {
+    const pyDir = path.dirname(pythonPath);
+    const existingPath = (env.PATH || '').split(sep).filter(Boolean);
+    if (!existingPath.includes(pyDir)) {
+      env.PATH = [pyDir, ...existingPath].join(sep);
+    }
+  }
 
   if (yosysPath && !env.OSS_CAD_SUITE) {
     const binDir = toolPaths.binDirOf(yosysPath);

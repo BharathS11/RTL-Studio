@@ -1,14 +1,39 @@
 'use strict';
 
-const { execFile, spawn } = require('child_process');
+const { execFile, execFileSync, spawn } = require('child_process');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 
+function getPythonVersionTuple(binPath) {
+  try {
+    const out = execFileSync(binPath, ['-c', 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")'], {
+      encoding: 'utf8',
+      timeout: 3000,
+      stdio: ['ignore', 'pipe', 'ignore']
+    }).trim();
+    const m = out.match(/^(\d+)\.(\d+)/);
+    return m ? [parseInt(m[1], 10), parseInt(m[2], 10)] : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function meetsPythonMinVersion(binPath, minMinor) {
+  if (!minMinor || minMinor <= 0) return true;
+  const ver = getPythonVersionTuple(binPath);
+  return Boolean(ver && (ver[0] > 3 || (ver[0] === 3 && ver[1] >= minMinor)));
+}
+
 /**
- * Resolve Python interpreter: explicit setting -> workspace .venv/venv -> python3/python.
+ * Resolve Python interpreter: explicit setting -> workspace .venv/venv ->
+ * modern Python install (when `minMinor` is requested, e.g. 10 for PEP 604 `bool | None`) -> python3/python.
  */
-function resolvePythonBinary(configuredPath = '', workspaceRoot = '') {
-  if (configuredPath && String(configuredPath).trim()) return String(configuredPath).trim();
+function resolvePythonBinary(configuredPath = '', workspaceRoot = '', { minMinor = 0 } = {}) {
+  if (configuredPath && String(configuredPath).trim()) {
+    const raw = String(configuredPath).trim();
+    return raw.startsWith('~/') ? path.join(os.homedir(), raw.slice(2)) : raw;
+  }
   const isWin = process.platform === 'win32';
   const relCandidates = isWin
     ? [path.join('.venv', 'Scripts', 'python.exe'), path.join('venv', 'Scripts', 'python.exe')]
@@ -16,7 +41,29 @@ function resolvePythonBinary(configuredPath = '', workspaceRoot = '') {
   if (workspaceRoot) {
     for (const rel of relCandidates) {
       const cand = path.join(workspaceRoot, rel);
-      if (fs.existsSync(cand)) return cand;
+      if (fs.existsSync(cand) && meetsPythonMinVersion(cand, minMinor)) return cand;
+    }
+  }
+  if (minMinor > 0 && !isWin) {
+    const home = os.homedir();
+    const probePaths = [
+      '/opt/homebrew/bin/python3',
+      '/usr/local/bin/python3',
+      '/Library/Frameworks/Python.framework/Versions/Current/bin/python3',
+      path.join(home, 'miniconda3', 'bin', 'python3'),
+      path.join(home, 'anaconda3', 'bin', 'python3'),
+      '/opt/miniconda3/bin/python3',
+      '/opt/anaconda3/bin/python3',
+      path.join(home, '.pyenv', 'shims', 'python3'),
+      'python3.13',
+      'python3.12',
+      'python3.11',
+      'python3.10',
+      'python3'
+    ];
+    for (const cand of probePaths) {
+      if (path.isAbsolute(cand) && !fs.existsSync(cand)) continue;
+      if (meetsPythonMinVersion(cand, minMinor)) return cand;
     }
   }
   return isWin ? 'python' : 'python3';

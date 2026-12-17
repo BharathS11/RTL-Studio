@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.11.1 — Auto-Detect Python 3.10+ for Pypeline & PipelineC
+- **Fix (Python 3.10+ Auto-Discovery on macOS/Linux, `src/verificationRunners.js`, `src/pipelinecSupport.js`, `src/extension.js`):** Pypeline uses Python 3.10+ union type annotations (`bool | None`), which fail with `TypeError: unsupported operand type(s) for |: 'type' and 'NoneType'` when GUI-launched VS Code resolves bare `python3` to Apple's `/usr/bin/python3` (3.9.6). `resolvePythonBinary(..., { minMinor: 10 })` now probes Homebrew (`/opt/homebrew/bin/python3`), `/usr/local/bin/python3`, Python.org framework, Conda, pyenv, and versioned `python3.13`–`python3.10` binaries, and `buildPipelinecEnv()` prepends the resolved Python directory to `PATH` so both Pypeline native simulation and `#!/usr/bin/env python3` CLI invocations (`pypelinec`/`pipelinec`) run on Python 3.10+.
+
 ## 0.11.0 — Full PipelineC & Pypeline Language, Compiler, Simulation & Waveform Support
 - **PipelineC & Pypeline Language Support (`src/pipelinecSupport.js`, `syntaxes/pipelinec*.tmLanguage.json`, `syntaxes/pypeline*.tmLanguage.json`, `language-configuration-*.json`):**
   - Added dedicated language IDs (`pipelinec` for `.pc`/`.pch`/`.pipelinec`, `pypeline` for `.pyp`/`.pypeline`) **plus** automatic TextMate grammar injection into `source.c`/`source.cpp` and `source.python`, alongside content-based hardware detection for `.c`/`.h`/`.py` files containing PipelineC pragmas/headers or Pypeline imports/decorators (`@MAIN`, `Reg[...]`, `Wire[...]`) without affecting ordinary C or Python files.

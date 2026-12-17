@@ -1471,7 +1471,8 @@ function activate(context) {
     const simDir = projectManager.getSimulationDir(filePath) || primaryRoot || path.dirname(filePath);
     const outDir = path.join(simDir, 'pipelinec_output');
     fs.mkdirSync(outDir, { recursive: true });
-    const env = buildPipelinecEnv(getToolEnv(toolchain), { repoRoot: pcExec.repoRoot, yosysPath: toolchain.yosysPath });
+    const pyBin = resolvePythonBinary(cfg.get('pythonPath', '') || '', primaryRoot, { minMinor: 10 });
+    const env = buildPipelinecEnv(getToolEnv(toolchain), { repoRoot: pcExec.repoRoot, yosysPath: toolchain.yosysPath, pythonPath: pyBin });
     const cliArgs = buildPipelinecCompileArgs({
       filePath,
       outDir,
@@ -1525,9 +1526,10 @@ function activate(context) {
         extraCompileArgs: getCompileArgs(toolArgs, 'pipelinec'),
         extraSimArgs: getSimArgs(toolArgs, 'pipelinec')
       });
+      const pyBin = resolvePythonBinary(cfg.get('pythonPath', '') || '', primaryRoot, { minMinor: 10 });
       let bin = '';
       if (simSpec.runner === 'python') {
-        bin = resolvePythonBinary(cfg.get('pythonPath', '') || '');
+        bin = pyBin;
       } else {
         if (!pcExec.found) {
           const choice = await vscode.window.showWarningMessage(
@@ -1544,7 +1546,7 @@ function activate(context) {
         }
         bin = pcExec.bin;
       }
-      const env = buildPipelinecEnv(getToolEnv(toolchain), { repoRoot: pcExec.repoRoot, yosysPath: toolchain.yosysPath });
+      const env = buildPipelinecEnv(getToolEnv(toolchain), { repoRoot: pcExec.repoRoot, yosysPath: toolchain.yosysPath, pythonPath: pyBin });
       logger.cmd(bin, simSpec.args, runCwd);
       const runRes = await runPipelinecExec(bin, simSpec.args, runCwd, env);
       const log = runRes.text || (runRes.err ? String(runRes.err.message || runRes.err) : 'Simulation completed cleanly.');
@@ -2571,7 +2573,7 @@ function activate(context) {
 
   // --- v0.10.0 Track 2: Built-In Read-Only MCP Server (127.0.0.1) ---
   const buildMcpRouter = () => new McpRouter({
-    serverVersion: '0.11.0',
+    serverVersion: '0.11.1',
     workspaceRoots: [primaryRoot, ...projectManager.getResolvedSourceFolders().map(sf => sf.absPath)].filter(Boolean),
     handlers: {
       rtl_list_projects: async () => ({

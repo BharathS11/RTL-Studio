@@ -202,7 +202,7 @@ RTLStudio includes first-class support for **[PipelineC](https://github.com/Juli
 
 - **Syntax Highlighting & Language Intelligence:** Dedicated language modes (`pipelinec` for `.pc`/`.pch`/`.pipelinec`, `pypeline` for `.pyp`/`.pypeline`) plus automatic TextMate injection into `source.c`/`source.cpp` and `source.python`, with content-aware detection for `.c`/`.h`/`.py` hardware files (without interfering with ordinary C/Python files). Includes Go to Definition, Find References, Document/Workspace Symbols, Hover docs, Autocomplete (`uintN_t`, `intN_t`, `float_e_m_t`, pragmas, `@MAIN`, `Reg`/`Wire`/`Input`/`Output`), Call Hierarchy, and `#pragma MAIN` / `@MAIN` CodeLenses.
 - **Compile, Simulate & View Waveforms:** Compile to VHDL/Verilog (`--comb` or `autopipeline` mode), run Pypeline native Python simulation or `pipelinec`/`pypelinec --sim` (`verilator`, `ghdl`, `cxxrtl`, `cocotb`, `modelsim`), and auto-open generated `.fst`/`.vcd` waveforms in **VaporView**.
-- **Generated RTL Schematics & One-Click Install:** Run **Open Generated Schematic** to compile and visualize the generated top-level VHDL/Verilog directly in RTLStudio's interactive Schematic Viewer, and click **Install PipelineC / Pypeline** in **Tools & Configuration** to install automatically.
+- **Generated RTL Schematics & One-Click Install:** Run **Open Generated Schematic** to compile and visualize the generated top-level VHDL/Verilog directly in RTLStudio's interactive block diagram, and click **Install PipelineC / Pypeline** in **Tools & Configuration** to install automatically.
 
 ---
 

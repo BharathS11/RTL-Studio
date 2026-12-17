@@ -243,8 +243,9 @@ test('buildPipelinecEnv sets OSS_CAD_SUITE and PYTHONPATH', () => {
     const yosysBin = path.join(suite, 'bin', 'yosys');
     fs.writeFileSync(yosysBin, '', 'utf8');
 
-    const env = buildPipelinecEnv({ PATH: '/usr/bin' }, { repoRoot: repo, yosysPath: yosysBin });
+    const env = buildPipelinecEnv({ PATH: '/usr/bin' }, { repoRoot: repo, yosysPath: yosysBin, pythonPath: '/usr/local/bin/python3' });
     assert.equal(env.OSS_CAD_SUITE, suite);
+    assert.ok(env.PATH.startsWith('/usr/local/bin:'));
     assert.ok(env.PYTHONPATH.includes(path.join(repo, 'src')));
     assert.ok(env.PYTHONPATH.includes(path.join(repo, 'include')));
   } finally {
@@ -299,10 +300,16 @@ test('resolvePipelinecExecutable resolves repo root containing src/pypelinec', (
   }
 });
 
-test('package.json manifest and grammar files are valid for v0.11.0 PipelineC & Pypeline', () => {
+test('resolvePythonBinary with minMinor: 10 avoids Python 3.9 and selects 3.10+', () => {
+  const { resolvePythonBinary } = require('../src/verificationRunners');
+  const pyBin = resolvePythonBinary('', '', { minMinor: 10 });
+  assert.ok(pyBin && pyBin !== '/usr/bin/python3', `expected Python 3.10+, got ${pyBin}`);
+});
+
+test('package.json manifest and grammar files are valid for v0.11.1 PipelineC & Pypeline', () => {
   const root = path.resolve(__dirname, '..');
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '0.11.0');
+  assert.equal(pkg.version, '0.11.1');
 
   const langIds = new Set(pkg.contributes.languages.map(l => l.id));
   assert.ok(langIds.has('pipelinec'));
