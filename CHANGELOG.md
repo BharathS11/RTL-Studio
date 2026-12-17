@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.10.3 — Fix Live As-You-Type Linting on Unsaved HDL Buffers
+- **Fix (macOS `/var` → `/private/var` Symlink & Path Remapping, `src/hdlDiagnostics.js`):** When linting unsaved editor buffers via a temporary shadow file in `os.tmpdir()`, `slang` and `ghdl` canonicalize `/var/folders/...` to `/private/var/folders/...` on macOS. Previously, strict `path.resolve()` comparison failed to remap those diagnostics back to the real source URI, so errors only appeared after saving. Added `sameFilePath()` and `matchesTempFile()` (comparing `fs.realpathSync`, resolved paths, and temp basenames) so diagnostics always attach to the open HDL file whether saved or unsaved.
+- **Fix (Relative Includes, Immediate Error Clearing & Change-Event Buffering, `src/hdlDiagnostics.js`, `src/extension.js`):**
+  - Passed `-I <dirname(targetFile)>` to `slang` when linting unsaved shadow files so relative `` `include `` directives continue to resolve.
+  - Explicitly initialized `perFile.set(absTarget, [])` in both `_lintSv()` and `_lintVhdl()` so fixing a syntax error in an unsaved buffer clears old squiggles immediately without saving.
+  - Filtered empty `onDidChangeTextDocument` events and passed `{ isChangeEvent: true }` to `scheduleLint()` so live edits always lint the in-memory editor text.
+- **Tests:** Added `test/liveLinting.test.js` covering macOS `/var` vs `/private/var` symlink remapping, live SV & VHDL unsaved-buffer error reporting and clearing, `-I` include-dir forwarding, and temp file cleanup (24/24 unit tests passing).
+
 ## 0.10.2 — Verible Dependency Installer & Verify Setup Integration
 - **Cross-Platform Verible Installers (`scripts/install-verible.sh`, `scripts/install-verible.ps1`):** Added standalone pinned-release installers (`v0.0-4318-g18044dc8` from `chipsalliance/verible` official prebuilt binaries) for macOS (`macOS.tar.gz`), Linux (`linux-static-x86_64.tar.gz`, `linux-static-arm64.tar.gz`), and Windows (`win64.zip`). Extracts `verible-verilog-format` and `verible-verilog-lint` to `~/verible/bin` (or chosen directory), clears macOS Gatekeeper quarantine, and reports `RTL_STUDIO_VERIBLE_FORMAT_PATH` / `RTL_STUDIO_VERIBLE_LINT_PATH`.
 - **Orchestrated Install Dependencies & Standalone Command (`src/toolchainInstaller.js`, `src/extension.js`, `package.json`):** Added Verible as step 4 of **Install Dependencies** (after OSS CAD Suite, GHDL, and Graphviz) with existing-install detection (Reinstall/Skip) and automatic Global Settings recording for `rtlStudio.veribleFormatPath` and `rtlStudio.veribleLintPath`. Added **RTLStudio: Install Verible** (`rtlStudio.installVerible`) and an **Install Verible** button on missing-Verible warnings.

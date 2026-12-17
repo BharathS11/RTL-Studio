@@ -1092,6 +1092,7 @@ function activate(context) {
 
   const onChangeSub = vscode.workspace.onDidChangeTextDocument((e) => {
     const doc = e.document;
+    if (!e.contentChanges || e.contentChanges.length === 0) return;
     if (doc.uri.scheme === 'file' && isHdlFile(doc.uri.fsPath)) {
       const key = path.resolve(doc.uri.fsPath);
       if (changeIndexTimers.has(key)) clearTimeout(changeIndexTimers.get(key));
@@ -1100,7 +1101,7 @@ function activate(context) {
         hdlIndex.indexFileText(doc.uri.fsPath, doc.getText());
       }, 180);
       changeIndexTimers.set(key, timer);
-      diagManager.scheduleLint(doc, 450);
+      diagManager.scheduleLint(doc, 450, { isChangeEvent: true });
     }
   });
   const onSaveSub = vscode.workspace.onDidSaveTextDocument((doc) => {
@@ -2264,7 +2265,7 @@ function activate(context) {
 
   // --- v0.10.0 Track 2: Built-In Read-Only MCP Server (127.0.0.1) ---
   const buildMcpRouter = () => new McpRouter({
-    serverVersion: '0.10.2',
+    serverVersion: '0.10.3',
     workspaceRoots: [primaryRoot, ...projectManager.getResolvedSourceFolders().map(sf => sf.absPath)].filter(Boolean),
     handlers: {
       rtl_list_projects: async () => ({
