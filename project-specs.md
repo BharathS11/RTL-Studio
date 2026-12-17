@@ -1,6 +1,6 @@
 # RTLStudio — Project Overview & Detailed Design Specification
 
-> **Purpose:** Self-contained engineering handoff and architecture specification for any AI agent or developer taking over work on **RTLStudio**. Reading this document provides everything needed to understand the project from its initial release (`0.1.0`) to the current state (`0.9.0`), locate all files, understand dependencies and dataflows, run tests, avoid known pitfalls, and ship new releases.
+> **Purpose:** Self-contained engineering handoff and architecture specification for any AI agent or developer taking over work on **RTLStudio**. Reading this document provides everything needed to understand the project from its initial release (`0.1.0`) to the current state (`0.10.0`), locate all files, understand dependencies and dataflows, run tests, avoid known pitfalls, and ship new releases.
 
 ---
 
@@ -15,7 +15,7 @@
 | **Git Remote** | `https://github.com/fpga2K/RTL-Studio.git` (branch: `main`) |
 | **License** | MIT |
 | **VS Code Engine** | `^1.80.0` |
-| **Current Version** | `0.9.0` |
+| **Current Version** | `0.10.0` |
 | **Runtime npm Dependencies** | **Zero** (no `dependencies` or `node_modules`; pure Node.js built-ins + `vscode` API) |
 | **Extension Dependency** | `lramseyer.vaporview` (for `.fst`, `.vcd`, `.ghw` waveform viewing) |
 
@@ -34,7 +34,7 @@ RTLStudio is a VS Code HDL IDE extension with interactive block diagrams and FSM
 
 ---
 
-## 2. Release Evolution (`0.1.0` to `0.9.0`)
+## 2. Release Evolution (`0.1.0` to `0.10.0`)
 
 - **v0.1.0 — Initial Release:** Yosys `read_slang` RTL schematic viewer with bidirectional source-code cross-probing.
 - **v0.2.0 — Landscape Flow & IEEE Symbols:** Graphviz `dot` (`rankdir=LR`) layout, IEEE gate symbols (`AND`, `OR`, `XOR`/`XNOR`, `NOT`, `BUF`, `MUX`, `DFF`, ALU/comparators), Yosys-style port flags, **Hide clk/rst** toggle.
@@ -51,6 +51,8 @@ RTLStudio is a VS Code HDL IDE extension with interactive block diagrams and FSM
 - **v0.8.5–v0.8.26 — Toolchain Polish, Language Standards & Design Statistics:** Quartus `submodules/` discovery, VHDL source back-annotation (`src/hdlSourceIndex.js`), pure toolchain path/arg resolvers (`src/toolPaths.js`, `src/toolArgs.js`), configurable SV/Verilog/VHDL language standards (`src/languageStandards.js`), and the Schematic Design & Gate-Level Statistics panel.
 - **v0.8.27–v0.8.33 — Interactive FSM Diagram Viewer:** Added `src/fsmExtractor.js`, `media/fsmWebview.js`, and `media/fsmWebview.css` for VHDL/Verilog/SystemVerilog FSM extraction and visualization: right-click state variable to view FSM diagram, spaced Graphviz layouts, hover-on-wire transition conditions, interactive resizable State Transition Table with single-transition condition isolation, and bidirectional state-to-code focus.
 - **v0.9.0 — Performance & Caching Architecture:** Added SHA-256 content-hashed persistent disk + in-memory LRU caching (`src/artifactCache.js`) for elaborated schematics, gate statistics, and FSM layouts; incremental `mtimeMs`/`size` + text-identity HDL indexing with `180ms` edit debouncing; SHA-256-deduplicated and in-flight-cancellable `slang`/`ghdl` linting; and webview `requestAnimationFrame` transform coalescing, `.interacting` speed mode, zoom Level-of-Detail (`.lod-low`), and off-screen viewport culling (`.culled`).
+- **v0.9.1–v0.9.6 — Per-Project Isolation, Mixed-Language Stubs, Dual TB Buttons & Cache Rebuild:** Scoped testbenches/outputs per project with `wave_{datetime}.fst` archiving and `sim/work` cleanup; added automatic VHDL blackbox stubs for mixed-language SV/Verilog (`src/vhdlStubGen.js`); split Console vs. Waveform testbench runs with auto Verilator `bind` trace hook and FST→VCD fallback; added empty-graph cache guard (`schemaVersion: 2`); and rebuilt schematic cache on workspace re-index.
+- **v0.10.0 — External HDL LSP & Verible, Built-In MCP Server, and VUnit/cocotb/WCP Tracks:** Added zero-dependency LSP 3.17 stdio client + `HdlLspManager` (`slang-server`, `vhdl_ls`), Verible format/lint integration (`src/veribleTools.js`), localhost-only read-only Streamable HTTP MCP server with 11 tools + zero-Python `.vcd`/`.fst` metadata parser (`src/mcpServer.js`, `src/waveformMetadata.js`, `scripts/mcp-stdio-launcher.js`), and VUnit/cocotb test suite runners + WCP TCP waveform client (`src/verificationRunners.js`, `src/wcpClient.js`).
 
 ---
 
@@ -65,7 +67,7 @@ All paths below are relative to the repository root (`/Users/manojv/Documents/RT
 | `build_vsix.py` | Zero-npm Python 3 VSIX packager. Reads `package.json` version, generates `[Content_Types].xml` and `extension.vsixmanifest`, zips extension files into `rtl-studio-<version>.vsix`. |
 | `README.md` | Marketplace landing page, feature summary, Requirements (OSS CAD Suite, GHDL, VaporView), quick start, link to `USER_GUIDE.md`. |
 | `USER_GUIDE.md` | End-user guide covering installation, sidebar workflows, schematics, waveforms, and troubleshooting. |
-| `CHANGELOG.md` | Version-by-version release notes (`0.1.0` through `0.9.0`). Must be updated on every edit/patch. |
+| `CHANGELOG.md` | Version-by-version release notes (`0.1.0` through `0.10.0`). Must be updated on every edit/patch. |
 | `project-specs.md` | This file — comprehensive agent handoff and design specification. |
 | `LICENSE` | MIT License. |
 | `language-configuration-sv.json` | Comment, bracket, auto-closing, and indentation rules for SystemVerilog and Verilog. |
@@ -74,7 +76,7 @@ All paths below are relative to the repository root (`/Users/manojv/Documents/RT
 | `.github/workflows/ci.yml` | GitHub Actions CI workflow running unit tests across all pure-JS test suites (`node --test`). |
 | `.github/workflows/release.yml` | GitHub Actions workflow: triggers on `package.json` push to `main`, builds `rtl-studio-<version>.vsix` via `build_vsix.py`, creates/updates GitHub Release `v<version>`. |
 
-### Source Modules (`src/` — 20 CommonJS JavaScript files)
+### Source Modules (`src/` — 28 CommonJS JavaScript files; plus `scripts/mcp-stdio-launcher.js`)
 | File | Size | Key Responsibilities |
 | :--- | :---: | :--- |
 | `src/extension.js` | ~76 KB | Activation entry point (`activate` / `deactivate`), immediate command/provider registration, bottom Status Bar progress controller, Schematic & FSM Webview panel lifecycles & message passing, persistent `ArtifactCache` wiring, debounced document re-indexing (`180ms`), source-to-schematic/FSM cross-probing, hierarchy drill-down, gate stats estimation, background indexing/linting/toolchain/update checks. |
@@ -97,6 +99,14 @@ All paths below are relative to the repository root (`/Users/manojv/Documents/RT
 | `src/hdlSourceIndex.js` | ~6 KB | Back-annotation of schematic elements to source lines for designs whose toolchain exports no positions (GHDL). `indexFile()` maps every identifier to a line and records its enclosing process; `HdlSourceIndex.find()` prefers the driving assignment, then the declaration, then an instance label. |
 | `src/artifactCache.js` | ~5.5 KB | Pure Node.js persistent content-hashed LRU cache (`ArtifactCache`, 32-entry memory LRU + 64-entry atomic JSON disk LRU under `globalStorageUri/artifact-cache`) and `computeFilesHash` (SHA-256 over file contents + `CACHE_SCHEMA_VERSION` + metadata). |
 | `src/logger.js` | ~1.6 KB | Timestamped `RTL Studio` VS Code Output Channel wrapper (`info`, `warn`, `error`, `cmd`, `raw`). Every CLI invocation (`yosys`, `slang`, `ghdl`, `dot`) is logged here. |
+| `src/lspClient.js` | ~9.9 KB | Zero-dependency LSP 3.17 stdio client with UTF-8 byte-safe `Content-Length` framing, sync normalization, and 3-exit/60s circuit breaker. |
+| `src/hdlLspManager.js` | ~5.3 KB | Manages optional external `slang-server` and `vhdl_ls` clients, tracks per-language diagnostic ownership, and writes `.slang/server.json` / `vhdl_ls.toml` without clobbering existing files. |
+| `src/veribleTools.js` | ~6.4 KB | Verible CLI helpers: `verible-verilog-format` stdin/stdout formatter, `verible-verilog-lint` parser/runner, and non-destructive autofix patch parser. |
+| `src/mcpServer.js` | ~19.0 KB | Localhost-only (`127.0.0.1`) Streamable HTTP MCP server (`McpHttpServer`) and dual-era JSON-RPC 2.0 `McpRouter` exposing 11 read-only HDL tools with Host/Origin checks and optional Bearer auth. |
+| `src/waveformMetadata.js` | ~11.3 KB | Zero-Python `.vcd` and `.fst` metadata parser (including pure-JS LZ4 block decompression for FST headers) backing `rtl_query_waveform_metadata`. |
+| `src/wcpClient.js` | ~6.3 KB | Zero-dependency TCP client for the Waveform Control Protocol (WCP) used by Surfer/VaporView plus hierarchical signal candidate helpers. |
+| `src/verificationRunners.js` | ~10.8 KB | VUnit (`run.py`), cocotb (`Makefile`), JUnit/xUnit XML parsers, stale-XML cleanup, and process-tree termination helpers. |
+| `scripts/mcp-stdio-launcher.js` | ~4.6 KB | Standalone stdio-to-HTTP launcher bridging stdio MCP clients to the running VS Code extension's `127.0.0.1` MCP endpoint. |
 
 ### Assets, Grammars, Scripts & Tests
 | Path | Purpose |
@@ -287,10 +297,10 @@ Behaviour worth knowing:
 
 ## 7. Packaging, Testing & Release Workflow
 
-### Standing Rule: Version Bump on Every Edit/Patch
-**Every** code or documentation edit/patch must:
-1. Update `CHANGELOG.md` with the new version section and bullet points.
-2. Increment `"version"` in `package.json`.
+### Standing Rule: Version Bump & Doc Sync on Every Release
+**Every** code or release edit/patch must:
+1. Update `CHANGELOG.md`, `README.md`, `USER_GUIDE.md`, and `project-specs.md` so documentation always matches the shipped release.
+2. Increment `"version"` in `package.json` (and `exportBundle()` in `src/projectManager.js`).
 3. Package the VSIX (`python3 build_vsix.py` producing `rtl-studio-<version>.vsix`).
 4. Commit and push to `origin/main` (which triggers `.github/workflows/release.yml` to publish GitHub Release `v<version>` so `src/autoUpdater.js` picks it up).
 

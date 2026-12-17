@@ -88,12 +88,13 @@ Each installer prints the discovered binary location (`RTL_STUDIO_GHDL_PATH=` / 
 
 ## 2. Project Setup: Sources, Libraries & Settings
 
-RTL Studio organizes your workspace from the **RTL Studio** sidebar (which can also be dragged to the right-hand Secondary Side Bar). Project metadata is stored in `.rtl-studio.json` at the root of your workspace.
+RTL Studio organizes your workspace from the **RTL Studio** sidebar (which can also be dragged to the right-hand Secondary Side Bar). Get to the sidebar by clicking on the RTLStudio icon on the left side panel. 
+Project metadata is stored in `.rtl-studio.json` at the root of your workspace.
 
 ### Managing Projects
 - Open **Projects** in the RTL Studio sidebar.
-- On first open, RTL Studio auto-discovers existing `rtl/`, `tb/`, and `filelist.f` layouts into a default project.
-- Click **`+` (New RTL Project)** to add additional projects, click a project name to make it active, or click the trash icon to remove it.
+- On first open, RTL Studio auto-discovers existing `rtl/`, `tb/`, and `filelist.f` layouts into a default project (vscode workspace).
+- Click **`+` (New RTL Project)** to add additional projects, click a project name to make it active, or click the trash icon to remove it. Removing it from the menu doesn't erase any files on the filesystem. 
 - You can have more than one project defined, but only one active at a time.
 
 ### Adding RTL Source Folders & Defining Libraries
@@ -212,7 +213,28 @@ RTLStudio extracts and visualizes Finite State Machines directly from **VHDL**, 
 
 ---
 
-## 7. Troubleshooting
+## 7. External HDL LSP, Verible, MCP Server & Verification Suites (v0.10.0)
+
+### External HDL LSP (`slang-server` & `vhdl_ls`) and Verible
+- **External LSP:** When `rtlStudio.enableExternalLsp` is `true` (default), RTLStudio automatically starts `slang-server` (for SystemVerilog/Verilog) and/or `vhdl_ls` (for VHDL) if found on `PATH` or via `rtlStudio.slangServerPath` / `rtlStudio.vhdlLsPath`. Missing `.slang/server.json` or `vhdl_ls.toml` files are generated automatically without overwriting existing user configs.
+- **Verible Formatting & Style Linting:**
+  - Run **RTLStudio: Format HDL Document (Verible)** (`rtlStudio.formatDocument`) or use VS Code's standard **Format Document** action on `.sv`/`.v` files when `verible-verilog-format` is installed.
+  - Run **RTLStudio: Lint Active File with Verible** (`rtlStudio.veribleLint`) to publish style diagnostics in the Problems panel (separate from `slang`/`ghdl`).
+
+### Built-In Read-Only MCP Server (AI Assistant Integration)
+- RTLStudio includes a localhost-only (`127.0.0.1`) Streamable HTTP MCP server exposing 11 read-only HDL tools (`rtl_list_projects`, `rtl_get_hierarchy`, `rtl_find_definition`, `rtl_find_references`, `rtl_list_symbols`, `rtl_lint_project`, `rtl_get_diagnostics`, `rtl_get_schematic_summary`, `rtl_get_fsm_summary`, `rtl_list_waveforms`, `rtl_query_waveform_metadata`).
+- Disabled by default (`rtlStudio.mcp.enabled: false`). Start or stop it anytime with **RTLStudio: Start/Stop MCP Server** (`rtlStudio.toggleMcpServer`).
+- Run **RTLStudio: Copy MCP Client Config** (`rtlStudio.copyMcpConfig`) to copy the ready-to-paste JSON snippet (including the ephemeral URL and Bearer token when `rtlStudio.mcp.requireAuth` is `true`) to your clipboard.
+- Waveform metadata queries (`rtl_query_waveform_metadata`) parse `.vcd` and `.fst` headers directly in Node.js with no Python dependency.
+
+### VUnit, cocotb & WCP Waveform Control
+- **VUnit Suites:** Run **RTLStudio: Run VUnit Test Suite** (`rtlStudio.runVunitSuite`) when a `run.py` exists in the active project root. Uses `rtlStudio.pythonPath` (or auto-detected `.venv`/`venv`/`python3`), streams per-test pass/fail results to **Output → RTL Studio**, and parses JUnit/xUnit XML summaries.
+- **cocotb Suites:** Run **RTLStudio: Run cocotb Test Suite** (`rtlStudio.runCocotbSuite`) when a cocotb `Makefile` exists in the active project root.
+- **Send Signal to Waveform (WCP):** Set `rtlStudio.wcpPort` to the TCP port exposed by Surfer or VaporView, place your cursor on any HDL signal, and run **RTLStudio: Send Signal to Waveform (WCP)** (`rtlStudio.sendSignalToWaveform`) to push matching hierarchical signal candidates directly to the waveform viewer.
+
+---
+
+## 8. Troubleshooting
 
 | Issue | Resolution |
 | :--- | :--- |

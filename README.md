@@ -36,6 +36,12 @@
 - **RTL Studio Project & Settings Sidebar:** Dedicated Activity Bar panel (also reachable from the **editor right title bar** and draggable to the right sidebar) uniting **Projects**, **RTL Source Folders & Libraries** (add/remove folders, define libraries, import/export `filelist.f`), **Hierarchy**, **Watchers**, **Tasks**, **Testbenches & Output**, and **Extension Settings & Configuration** (**Verify Setup**, **Open Global Settings Menu**, **Export/Load Settings**, and **Documentation**).
 - **Real-Time Project Linting & Status Bar Progress:** Runs `slang` (SystemVerilog/Verilog) and `ghdl` (VHDL) asynchronously in the background, reporting live indexing, compilation, and elaboration progress in the bottom status bar.
 
+### External HDL LSP, Verible Formatting/Linting, MCP Server & Verification (v0.10.0)
+- **Optional External HDL LSP (`slang-server` & `vhdl_ls`):** Zero-dependency LSP 3.17 stdio client that auto-starts when `slang-server` or `vhdl_ls` is installed (and `rtlStudio.enableExternalLsp` is enabled), generating `.slang/server.json` / `vhdl_ls.toml` only when missing so user configs are never overwritten.
+- **Verible Formatting & Style Linting:** Built-in SystemVerilog/Verilog formatter (`verible-verilog-format`) and style linter (`verible-verilog-lint`) via `rtlStudio.formatDocument` and `rtlStudio.veribleLint`.
+- **Built-In Read-Only MCP Server & Waveform Metadata:** Localhost-only (`127.0.0.1`) Streamable HTTP MCP server with 11 read-only HDL tools (projects, hierarchy, definitions, references, symbols, linting, diagnostics, schematics, FSMs, waveforms, and zero-Python `.vcd`/`.fst` metadata queries), Host/Origin checks, and optional Bearer token auth (`rtlStudio.toggleMcpServer`, `rtlStudio.copyMcpConfig`). Disabled by default.
+- **VUnit, cocotb & WCP Waveform Integration:** Run VUnit (`run.py`) and cocotb (`Makefile`) test suites with JUnit/xUnit XML parsing (`rtlStudio.runVunitSuite`, `rtlStudio.runCocotbSuite`), and send signals directly to Surfer/VaporView via the Waveform Control Protocol (`rtlStudio.sendSignalToWaveform`).
+
 ---
 
 ## Requirements
@@ -136,6 +142,16 @@ Configure RTLStudio via **Settings (`Cmd+,`) → Extensions → RTLStudio**:
 | `rtlStudio.slangSimArgs` | `""` | Extra CLI arguments passed to Slang during simulation / testbench analysis (Global Setting). |
 | `rtlStudio.yosysCompileArgs` | `""` | Extra CLI arguments passed to Yosys during compilation / synthesis elaboration (e.g. `-q -v 2`) (Global Setting). |
 | `rtlStudio.yosysSimArgs` | `""` | Extra CLI arguments passed to Yosys during simulation (`sim` pass, e.g. `-n 100 -clock clk`) (Global Setting). |
+| `rtlStudio.enableExternalLsp` | `true` | Auto-start external HDL LSP servers (`slang-server`, `vhdl_ls`) when installed (Global Setting). |
+| `rtlStudio.slangServerPath` | `""` | Path to `slang-server` binary; leave empty to auto-detect on `PATH` (Global Setting). |
+| `rtlStudio.vhdlLsPath` | `""` | Path to `vhdl_ls` binary; leave empty to auto-detect on `PATH` (Global Setting). |
+| `rtlStudio.veribleFormatPath` | `""` | Path to `verible-verilog-format` binary; leave empty to auto-detect on `PATH` (Global Setting). |
+| `rtlStudio.veribleLintPath` | `""` | Path to `verible-verilog-lint` binary; leave empty to auto-detect on `PATH` (Global Setting). |
+| `rtlStudio.mcp.enabled` | `false` | Auto-start the localhost-only (`127.0.0.1`) MCP server on activation (Global Setting). |
+| `rtlStudio.mcp.port` | `0` | TCP port for the built-in MCP server (`0` picks an ephemeral port) (Global Setting). |
+| `rtlStudio.mcp.requireAuth` | `true` | Require Bearer token auth for HTTP requests to the built-in MCP server (Global Setting). |
+| `rtlStudio.pythonPath` | `""` | Python interpreter for VUnit/cocotb suites; leave empty to auto-detect `.venv`/`venv` or `python3` (Global Setting). |
+| `rtlStudio.wcpPort` | `0` | TCP port for Surfer/VaporView Waveform Control Protocol (WCP) server on `127.0.0.1` (Global Setting). |
 
 ### Settings File (single source of truth)
 
