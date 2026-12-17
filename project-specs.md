@@ -1,6 +1,6 @@
 # RTLStudio — Project Overview & Detailed Design Specification
 
-> **Purpose:** Self-contained engineering handoff and architecture specification for any AI agent or developer taking over work on **RTLStudio**. Reading this document provides everything needed to understand the project from its initial release (`0.1.0`) to the current state (`0.10.0`), locate all files, understand dependencies and dataflows, run tests, avoid known pitfalls, and ship new releases.
+> **Purpose:** Self-contained engineering handoff and architecture specification for any AI agent or developer taking over work on **RTLStudio**. Reading this document provides everything needed to understand the project from its initial release (`0.1.0`) to the current state (`0.10.1`), locate all files, understand dependencies and dataflows, run tests, avoid known pitfalls, and ship new releases.
 
 ---
 
@@ -15,7 +15,7 @@
 | **Git Remote** | `https://github.com/fpga2K/RTL-Studio.git` (branch: `main`) |
 | **License** | MIT |
 | **VS Code Engine** | `^1.80.0` |
-| **Current Version** | `0.10.0` |
+| **Current Version** | `0.10.1` |
 | **Runtime npm Dependencies** | **Zero** (no `dependencies` or `node_modules`; pure Node.js built-ins + `vscode` API) |
 | **Extension Dependency** | `lramseyer.vaporview` (for `.fst`, `.vcd`, `.ghw` waveform viewing) |
 
@@ -34,7 +34,7 @@ RTLStudio is a VS Code HDL IDE extension with interactive block diagrams and FSM
 
 ---
 
-## 2. Release Evolution (`0.1.0` to `0.10.0`)
+## 2. Release Evolution (`0.1.0` to `0.10.1`)
 
 - **v0.1.0 — Initial Release:** Yosys `read_slang` RTL schematic viewer with bidirectional source-code cross-probing.
 - **v0.2.0 — Landscape Flow & IEEE Symbols:** Graphviz `dot` (`rankdir=LR`) layout, IEEE gate symbols (`AND`, `OR`, `XOR`/`XNOR`, `NOT`, `BUF`, `MUX`, `DFF`, ALU/comparators), Yosys-style port flags, **Hide clk/rst** toggle.
@@ -53,6 +53,7 @@ RTLStudio is a VS Code HDL IDE extension with interactive block diagrams and FSM
 - **v0.9.0 — Performance & Caching Architecture:** Added SHA-256 content-hashed persistent disk + in-memory LRU caching (`src/artifactCache.js`) for elaborated schematics, gate statistics, and FSM layouts; incremental `mtimeMs`/`size` + text-identity HDL indexing with `180ms` edit debouncing; SHA-256-deduplicated and in-flight-cancellable `slang`/`ghdl` linting; and webview `requestAnimationFrame` transform coalescing, `.interacting` speed mode, zoom Level-of-Detail (`.lod-low`), and off-screen viewport culling (`.culled`).
 - **v0.9.1–v0.9.6 — Per-Project Isolation, Mixed-Language Stubs, Dual TB Buttons & Cache Rebuild:** Scoped testbenches/outputs per project with `wave_{datetime}.fst` archiving and `sim/work` cleanup; added automatic VHDL blackbox stubs for mixed-language SV/Verilog (`src/vhdlStubGen.js`); split Console vs. Waveform testbench runs with auto Verilator `bind` trace hook and FST→VCD fallback; added empty-graph cache guard (`schemaVersion: 2`); and rebuilt schematic cache on workspace re-index.
 - **v0.10.0 — External HDL LSP & Verible, Built-In MCP Server, and VUnit/cocotb/WCP Tracks:** Added zero-dependency LSP 3.17 stdio client + `HdlLspManager` (`slang-server`, `vhdl_ls`), Verible format/lint integration (`src/veribleTools.js`), localhost-only read-only Streamable HTTP MCP server with 11 tools + zero-Python `.vcd`/`.fst` metadata parser (`src/mcpServer.js`, `src/waveformMetadata.js`, `scripts/mcp-stdio-launcher.js`), and VUnit/cocotb test suite runners + WCP TCP waveform client (`src/verificationRunners.js`, `src/wcpClient.js`).
+- **v0.10.1 — Live As-You-Type Linting & Broader Optional Tool Discovery:** Scheduled debounced (`450ms`) linting in `onDidChangeTextDocument` using temporary files for unsaved buffers with diagnostic path remapping, and expanded `resolveOptionalBin()` to check `/opt/homebrew/bin`, `/usr/local/bin`, `~/oss-cad-suite/bin`, `~/.local/bin`, `~/bin`, `~/.cargo/bin`, and the active toolchain bin dir.
 
 ---
 
@@ -67,7 +68,7 @@ All paths below are relative to the repository root (`/Users/manojv/Documents/RT
 | `build_vsix.py` | Zero-npm Python 3 VSIX packager. Reads `package.json` version, generates `[Content_Types].xml` and `extension.vsixmanifest`, zips extension files into `rtl-studio-<version>.vsix`. |
 | `README.md` | Marketplace landing page, feature summary, Requirements (OSS CAD Suite, GHDL, VaporView), quick start, link to `USER_GUIDE.md`. |
 | `USER_GUIDE.md` | End-user guide covering installation, sidebar workflows, schematics, waveforms, and troubleshooting. |
-| `CHANGELOG.md` | Version-by-version release notes (`0.1.0` through `0.10.0`). Must be updated on every edit/patch. |
+| `CHANGELOG.md` | Version-by-version release notes (`0.1.0` through `0.10.1`). Must be updated on every edit/patch. |
 | `project-specs.md` | This file — comprehensive agent handoff and design specification. |
 | `LICENSE` | MIT License. |
 | `language-configuration-sv.json` | Comment, bracket, auto-closing, and indentation rules for SystemVerilog and Verilog. |

@@ -1,7 +1,9 @@
 'use strict';
 
 const { execFile } = require('child_process');
+const crypto = require('crypto');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const vscode = require('vscode');
 const { collectProjectFiles } = require('./yosysRunner');
@@ -53,6 +55,25 @@ class HdlDiagnosticsManager {
     this.lastLintHash.clear();
   }
 
+  _createDirtyTempFile(filePath, unsavedText) {
+    if (typeof unsavedText !== 'string') {
+      return { tempFile: '', cleanup: () => {} };
+    }
+    const ext = path.extname(filePath) || '.sv';
+    const hash = crypto.createHash('sha1').update(`${filePath}:${Date.now()}:${Math.random()}`).digest('hex').slice(0, 12);
+    const tempFile = path.join(os.tmpdir(), `rtl_studio_live_${hash}${ext}`);
+    fs.writeFileSync(tempFile, unsavedText, 'utf8');
+    let cleaned = false;
+    return {
+      tempFile,
+      cleanup: () => {
+        if (cleaned) return;
+        cleaned = true;
+        try { if (fs.existsSync(tempFile)) fs.unlinkSync(tempFile); } catch (_) {}
+      }
+    };
+  }
+
   scheduleLint(doc, delayMs = 350, { isOpenEvent = false, force = false } = {}) {
     if (!doc || doc.uri.scheme !== 'file') return;
     const cfg = vscode.workspace.getConfiguration('rtlStudio');
@@ -66,12 +87,15 @@ class HdlDiagnosticsManager {
     if (prev) clearTimeout(prev);
     const t = setTimeout(() => {
       this.timers.delete(filePath);
-      this.lintFile(filePath, { force });
+      const unsavedText = (doc && doc.isDirty && typeof doc.getText === 'function')
+        ? doc.getText()
+        : null;
+      this.lintFile(filePath, { force, unsavedText });
     }, delayMs);
     this.timers.set(filePath, t);
   }
 
-  lintFile(filePath, { force = false } = {}) {
+  lintFile(filePath, { force = false, unsavedText = null } = {}) {
     const cfg = vscode.workspace.getConfiguration('rtlStudio');
     if (!cfg.get('enableLinting', true)) {
       this.collection.clear();
@@ -79,9 +103,9 @@ class HdlDiagnosticsManager {
     }
 
     if (isVhdlFile(filePath)) {
-      this._lintVhdl(filePath, { force });
+      this._lintVhdl(filePath, { force, unsavedText });
     } else {
-      this._lintSv(filePath, { force });
+      this._lintSv(filePath, { force, unsavedText });
     }
   }
 
@@ -115,7 +139,7 @@ class HdlDiagnosticsManager {
     return toolPaths.buildToolEnv({ binDir: toolPaths.binDirOf(bin) });
   }
 
-  _lintSv(filePath, { force = false } = {}) {
+  _lintSv(filePath, { force = false, unsavedText = null } = {}) {
     const { bin: slangPath, isExplicitPath } = this._resolveTool('slang');
     if (isExplicitPath && !fs.existsSync(slangPath)) return;
 
@@ -129,7 +153,14 @@ class HdlDiagnosticsManager {
       kind: 'lint-sv',
       topModule: scopeKey,
       files: stubs.vhdlFiles.length > 0 ? [...files, ...stubs.vhdlFiles] : files,
-      extra: { standards, extraCompileArgs, bin: slangPath, stubbedModules: stubs.stubbedModules }
+      inlineText: typeof unsavedText === 'string' ? unsavedText : '',
+      extra: {
+        standards,
+        extraCompileArgs,
+        bin: slangPath,
+        stubbedModules: stubs.stubbedModules,
+        dirtyFile: typeof unsavedText === 'string' ? path.resolve(filePath) : ''
+      }
     });
 
     if (!force && this.lastLintHash.get(scopeKey) === fingerprint) {
@@ -140,14 +171,27 @@ class HdlDiagnosticsManager {
     this._cancelInFlight(scopeKey);
     const runId = ++this._runSeq;
 
-    const slangFiles = stubs.stubFile ? [...files, stubs.stubFile] : files;
+    const absTarget = path.resolve(filePath);
+    const dirty = this._createDirtyTempFile(filePath, unsavedText);
+    const absTemp = dirty.tempFile ? path.resolve(dirty.tempFile) : '';
+    const effectiveFiles = absTemp
+      ? files.map(f => (path.resolve(f) === absTarget ? dirty.tempFile : f))
+      : files;
+    if (absTemp && !effectiveFiles.some(f => path.resolve(f) === absTemp)) {
+      effectiveFiles.push(dirty.tempFile);
+    }
+    const slangFiles = stubs.stubFile ? [...effectiveFiles, stubs.stubFile] : effectiveFiles;
     const args = [
-      ...slangStdArgs(files, standards),
+      ...slangStdArgs(effectiveFiles, standards),
       '--timescale', '1ns/1ps',
       '--error-limit', '50',
       ...extraCompileArgs,
       ...slangFiles
     ];
+    const cleanupAll = () => {
+      dirty.cleanup();
+      stubs.cleanup();
+    };
 
     this.onStart(`Compiling ${path.basename(filePath)} with slang…`);
     if (this.logger) {
@@ -178,8 +222,9 @@ class HdlDiagnosticsManager {
             const m = line.match(/^(.+?):(\d+):(\d+):\s*(error|warning|note):\s*(.+)$/i);
             if (!m) continue;
             const rawFile = m[1].trim();
-            const absFile = path.isAbsolute(rawFile) ? rawFile : path.resolve(projectRoot, rawFile);
+            let absFile = path.isAbsolute(rawFile) ? rawFile : path.resolve(projectRoot, rawFile);
             if (absStubFile && path.resolve(absFile) === absStubFile) continue;
+            if (absTemp && path.resolve(absFile) === absTemp) absFile = absTarget;
             const lineIdx = Math.max(0, parseInt(m[2], 10) - 1);
             const colIdx = Math.max(0, parseInt(m[3], 10) - 1);
             const sevStr = m[4].toLowerCase();
@@ -204,15 +249,15 @@ class HdlDiagnosticsManager {
           }
           if (this.logger) this.logger.info(`slang lint finished for ${path.basename(filePath)} (${totalDiags} diagnostic${totalDiags === 1 ? '' : 's'})`);
         } finally {
-          stubs.cleanup();
+          cleanupAll();
           this.onEnd();
         }
       }
     );
-    this.activeRuns.set(scopeKey, { runId, child, cleanup: stubs.cleanup });
+    this.activeRuns.set(scopeKey, { runId, child, cleanup: cleanupAll });
   }
 
-  _lintVhdl(filePath, { force = false } = {}) {
+  _lintVhdl(filePath, { force = false, unsavedText = null } = {}) {
     const { bin: ghdlPath, isExplicitPath } = this._resolveTool('ghdl');
     if (isExplicitPath && !fs.existsSync(ghdlPath)) return;
 
@@ -236,7 +281,13 @@ class HdlDiagnosticsManager {
       kind: 'lint-vhdl',
       topModule: scopeKey,
       files,
-      extra: { standards, extraCompileArgs, bin: ghdlPath }
+      inlineText: typeof unsavedText === 'string' ? unsavedText : '',
+      extra: {
+        standards,
+        extraCompileArgs,
+        bin: ghdlPath,
+        dirtyFile: typeof unsavedText === 'string' ? path.resolve(filePath) : ''
+      }
     });
 
     if (!force && this.lastLintHash.get(scopeKey) === fingerprint) {
@@ -246,7 +297,15 @@ class HdlDiagnosticsManager {
     this._cancelInFlight(scopeKey);
     const runId = ++this._runSeq;
 
-    const args = ['-s', ghdlStdFlag(standards), '-fsynopsys', ...extraCompileArgs, ...files];
+    const dirty = this._createDirtyTempFile(filePath, unsavedText);
+    const absTemp = dirty.tempFile ? path.resolve(dirty.tempFile) : '';
+    const effectiveFiles = absTemp
+      ? files.map(f => (path.resolve(f) === absFile ? dirty.tempFile : f))
+      : files;
+    if (absTemp && !effectiveFiles.some(f => path.resolve(f) === absTemp)) {
+      effectiveFiles.push(dirty.tempFile);
+    }
+    const args = ['-s', ghdlStdFlag(standards), '-fsynopsys', ...extraCompileArgs, ...effectiveFiles];
 
     this.onStart(`Compiling ${path.basename(filePath)} with ghdl…`);
     if (this.logger) this.logger.cmd(ghdlPath, args, projectRoot);
@@ -270,7 +329,8 @@ class HdlDiagnosticsManager {
             const m = line.match(/^(.+?):(\d+):(\d+):\s*(error|warning)?\s*:?\s*(.+)$/i);
             if (!m) continue;
             const rawFile = m[1].trim();
-            const absFileOf = path.isAbsolute(rawFile) ? rawFile : path.resolve(projectRoot, rawFile);
+            let absFileOf = path.isAbsolute(rawFile) ? rawFile : path.resolve(projectRoot, rawFile);
+            if (absTemp && path.resolve(absFileOf) === absTemp) absFileOf = absFile;
             const lineIdx = Math.max(0, parseInt(m[2], 10) - 1);
             const colIdx = Math.max(0, parseInt(m[3], 10) - 1);
             const sevStr = (m[4] || 'error').toLowerCase();
@@ -294,11 +354,12 @@ class HdlDiagnosticsManager {
           }
           if (this.logger) this.logger.info(`ghdl lint finished for ${path.basename(filePath)} (${totalDiags} diagnostic${totalDiags === 1 ? '' : 's'})`);
         } finally {
+          dirty.cleanup();
           this.onEnd();
         }
       }
     );
-    this.activeRuns.set(scopeKey, { runId, child });
+    this.activeRuns.set(scopeKey, { runId, child, cleanup: dirty.cleanup });
   }
 }
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.10.1 — Live As-You-Type Linting & Broader Verible/Optional Tool Discovery
+- **Live As-You-Type Syntax Checking (`src/extension.js`, `src/hdlDiagnostics.js`):** Typing in any `.sv`/`.v`/`.vhd` editor now schedules a debounced (`450ms`) `slang`/`ghdl` lint pass automatically before saving. Unsaved buffer edits are linted via a temporary file whose diagnostics are remapped back to the real source file and cleaned up automatically.
+- **Broader Optional Tool Discovery (`src/extension.js`):** `resolveOptionalBin()` now checks common binary directories (`/opt/homebrew/bin`, `/usr/local/bin`, `~/oss-cad-suite/bin`, `~/.local/bin`, `~/bin`, `~/.cargo/bin`, plus the configured `yosys`/`slang` bin directory) when GUI-launched VS Code omits them from `PATH`, and improves missing-Verible guidance (`brew install verible` or `rtlStudio.veribleFormatPath`).
+
 ## 0.10.0 — External HDL LSP & Verible, Built-In MCP Server, and VUnit/cocotb/WCP Verification
 - **External HDL LSP & Verible Formatting/Linting (`src/lspClient.js`, `src/hdlLspManager.js`, `src/veribleTools.js`):**
   - Added zero-dependency LSP 3.17 stdio client (`LspClient`) and `HdlLspManager` for optional `slang-server` (SV/Verilog) and `vhdl_ls` (VHDL) with separate `DiagnosticCollection` ownership, auto-generated `.slang/server.json` & `vhdl_ls.toml` configs (never overwriting user files), and automatic shutdown on `deactivate()`.
