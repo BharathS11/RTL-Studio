@@ -1,0 +1,41 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Pypeline",
+  "scopeName": "source.pypeline",
+  "patterns": [
+    { "include": "#pypeline-decorators" },
+    { "include": "#pypeline-types" },
+    { "include": "#pypeline-builtins" },
+    { "include": "source.python" }
+  ],
+  "repository": {
+    "pypeline-decorators": {
+      "patterns": [
+        {
+          "name": "meta.decorator.pypeline",
+          "match": "(@)(MAIN|interface|pure|clock_crossing|raw_vhdl|pipeline|comb)\\b",
+          "captures": {
+            "1": { "name": "punctuation.definition.decorator.pypeline" },
+            "2": { "name": "entity.name.function.decorator.pypeline" }
+          }
+        }
+      ]
+    },
+    "pypeline-types": {
+      "patterns": [
+        {
+          "name": "storage.type.hardware.pypeline",
+          "match": "\\b(Reg|Wire|Input|Output|Array|Stream|FIFO|Clock|Reset|ASYNC|u?int(?:[1-9]|[1-9][0-9]|[1-9][0-9]{2})_t|float_\\d+_\\d+_t)\\b"
+        }
+      ]
+    },
+    "pypeline-builtins": {
+      "patterns": [
+        {
+          "name": "support.function.hardware.pypeline",
+          "match": "\\b(make_clock|make_reset|make_fifo|make_ram|make_rom|sim_finish|sim_print|pipeline_latency|concat|bits|slice_bits)\\b"
+        }
+      ]
+    }
+  }
+}

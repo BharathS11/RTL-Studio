@@ -4,7 +4,7 @@ const path = require('path');
 const vscode = require('vscode');
 
 class HierarchyNode extends vscode.TreeItem {
-  constructor(label, moduleType, file, line, hasChildren, isVhdl, isSelectedTop = false) {
+  constructor(label, moduleType, file, line, hasChildren, isVhdl, isSelectedTop = false, unitMeta = {}) {
     super(
       label,
       hasChildren
@@ -17,19 +17,31 @@ class HierarchyNode extends vscode.TreeItem {
     this.file = file;
     this.line = line;
     this.isVhdl = isVhdl;
+    this.isPipelinec = Boolean(unitMeta.isPipelinec);
+    this.isPypeline = Boolean(unitMeta.isPypeline);
+    this.clockMhz = unitMeta.clockMhz || null;
     this.isSelectedTop = isSelectedTop;
 
     const baseDesc = label === moduleType ? '' : `: ${moduleType}`;
+    const langBadge = this.isPipelinec ? 'PC' : this.isPypeline ? 'PYP' : '';
+    const mhzSuffix = this.clockMhz ? ` @${this.clockMhz}MHz` : '';
+    const tagSuffix = langBadge ? ` (${langBadge}${mhzSuffix})` : '';
     this.description = isSelectedTop
-      ? (baseDesc ? `${baseDesc} (Top)` : '(Top)')
-      : baseDesc;
-    this.tooltip = `${label} (${moduleType})${isSelectedTop ? ' [Selected Project Top]' : ''} — ${file || 'external'}:${(line || 0) + 1}`;
+      ? (baseDesc ? `${baseDesc}${tagSuffix} (Top)` : `${tagSuffix ? tagSuffix.trim() + ' ' : ''}(Top)`)
+      : `${baseDesc}${tagSuffix}`;
+    this.tooltip = `${label} (${moduleType})${langBadge ? ` [${langBadge}${mhzSuffix}]` : ''}${isSelectedTop ? ' [Selected Project Top]' : ''} — ${file || 'external'}:${(line || 0) + 1}`;
     this.iconPath = isSelectedTop
       ? new vscode.ThemeIcon('pass-filled', new vscode.ThemeColor('charts.green'))
-      : new vscode.ThemeIcon(hasChildren ? 'symbol-module' : 'symbol-class');
+      : (this.isPipelinec || this.isPypeline)
+        ? new vscode.ThemeIcon(hasChildren ? 'symbol-function' : 'symbol-method', new vscode.ThemeColor('charts.orange'))
+        : new vscode.ThemeIcon(hasChildren ? 'symbol-module' : 'symbol-class');
     this.contextValue = isSelectedTop
       ? 'selectedTopUnit'
-      : (isVhdl ? 'vhdlUnit' : 'svUnit');
+      : this.isPipelinec
+        ? 'pipelinecUnit'
+        : this.isPypeline
+          ? 'pypelineUnit'
+          : (isVhdl ? 'vhdlUnit' : 'svUnit');
     this.unitName = moduleType;
 
     if (file) {
@@ -132,7 +144,11 @@ class HdlHierarchyProvider {
   _getProjectDesignUnitsAndInsts() {
     const allSyms = this.index.getAllSymbols();
     const designUnits = allSyms.filter(
-      s => (s.kind === 'module' || s.kind === 'entity') && this._isFileAllowed(s.file)
+      s => (
+        s.kind === 'module' ||
+        s.kind === 'entity' ||
+        ((s.isPipelinec || s.isPypeline) && s.kind === 'function')
+      ) && this._isFileAllowed(s.file)
     );
     const insts = this.index.getAllInstantiations().filter(
       inst => this._isFileAllowed(inst.parentFile)
@@ -229,14 +245,16 @@ class HdlHierarchyProvider {
               matched.line,
               hasSubmodules(matched.name),
               matched.isVhdl,
-              true
+              true,
+              matched
             )
           ];
         }
       }
 
       let roots = designUnits.filter(
-        u => !instantiatedTypes.has(u.name) && !instantiatedTypes.has(u.name.toLowerCase())
+        u => (u.kind === 'module' || u.kind === 'entity') &&
+          !instantiatedTypes.has(u.name) && !instantiatedTypes.has(u.name.toLowerCase())
       );
       if (roots.length === 0) roots = designUnits;
 
@@ -257,7 +275,8 @@ class HdlHierarchyProvider {
         u.line,
         hasSubmodules(u.name),
         u.isVhdl,
-        false
+        false,
+        u
       ));
     }
 
@@ -277,7 +296,8 @@ class HdlHierarchyProvider {
         def.line,
         hasSubmodules(def.name),
         def.isVhdl,
-        false
+        false,
+        def
       ));
     }
     return nodes;

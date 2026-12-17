@@ -31,7 +31,7 @@ const { TOOL_ARG_KEYS, normalizeToolArgs } = require('./toolArgs');
 const SETTINGS_SECTION = 'rtlStudio';
 
 /** Tool location keys, each overridable by the user. */
-const TOOL_KEYS = ['yosysPath', 'slangPath', 'ghdlPath', 'dotPath'];
+const TOOL_KEYS = ['yosysPath', 'slangPath', 'ghdlPath', 'dotPath', 'pipelinecPath'];
 
 /** Product parameters read from the same file. */
 const PARAM_BOOL_KEYS = ['enableLinting', 'lintOnOpen', 'showCodeLenses', 'hideClkRstByDefault'];

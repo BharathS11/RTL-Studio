@@ -371,6 +371,11 @@ node generate-fixtures.js  # refresh fixtures from real Yosys/slang/GHDL elabora
 9. **Zero Competitor Branding:**
    - Never mention competing commercial HDL IDEs anywhere in code, comments, UI text, docs, or release notes.
 
+10. **PipelineC & Pypeline Integration (`v0.11.0`):**
+   - `src/pipelinecSupport.js` is the pure (no-`vscode`) module for dedicated + content-aware `.c`/`.h`/`.pc` & `.py`/`.pyp` detection, symbol/port/call-hierarchy extraction, compiler resolution (`pypelinec`/`pipelinec`), env setup (`OSS_CAD_SUITE` + `PYTHONPATH`), compile/sim command builders (`--comb` / `autopipeline`, `native` / `verilator` / `ghdl` / `cxxrtl` / `cocotb` / `modelsim`), and generated HDL/waveform discovery.
+   - `syntaxes/pipelinec.tmLanguage.json`, `syntaxes/pipelinec.injection.tmLanguage.json` (`injectTo: source.c, source.cpp`), `syntaxes/pypeline.tmLanguage.json`, and `syntaxes/pypeline.injection.tmLanguage.json` (`injectTo: source.python`) provide highlighting without overriding ordinary C/Python files.
+   - `scripts/install-pipelinec.sh` and `scripts/install-pipelinec.ps1` provide one-click installation wired through `src/toolchainInstaller.js` and `src/sidebarViews.js`.
+
 ---
 
 ## 9. Agent Onboarding Checklist (Quick Start)

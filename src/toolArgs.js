@@ -41,6 +41,14 @@ const TOOL_ARG_SPECS = [
     simKey: 'yosysSimArgs',
     compilePlaceholder: 'e.g. -q -v 2',
     simPlaceholder: 'e.g. -n 100 -clock clk'
+  },
+  {
+    tool: 'pipelinec',
+    label: 'PipelineC / Pypeline',
+    compileKey: 'pipelinecCompileArgs',
+    simKey: 'pipelinecSimArgs',
+    compilePlaceholder: 'e.g. --comb --top top --part xc7a35ticsg324-1l',
+    simPlaceholder: 'e.g. --sim --verilator'
   }
 ];
 

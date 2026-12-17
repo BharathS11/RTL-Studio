@@ -1,0 +1,42 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "PipelineC",
+  "scopeName": "source.pipelinec",
+  "patterns": [
+    { "include": "#pipelinec-pragmas" },
+    { "include": "#pipelinec-macros" },
+    { "include": "#pipelinec-types" },
+    { "include": "source.c" }
+  ],
+  "repository": {
+    "pipelinec-pragmas": {
+      "patterns": [
+        {
+          "name": "meta.preprocessor.pragma.pipelinec",
+          "match": "^\\s*(#\\s*pragma)\\s+(MAIN_MHZ|MAIN_SYN_MHZ|MAIN_GROUP|MAIN|PART|FUNC_WIRES|FUNC_LATENCY|FUNC_MARK_DEBUG|ASYNC_WIRE|FEEDBACK|CLOCK_CROSSING|NO_AUTO_PIPELINE|DECL_IN|DECL_OUT)\\b(.*)$",
+          "captures": {
+            "1": { "name": "keyword.control.directive.pragma.pipelinec" },
+            "2": { "name": "entity.name.tag.pragma.pipelinec" },
+            "3": { "name": "meta.pragma.arguments.pipelinec" }
+          }
+        }
+      ]
+    },
+    "pipelinec-macros": {
+      "patterns": [
+        {
+          "name": "support.function.macro.pipelinec",
+          "match": "\\b(WIRE_READ|WIRE_WRITE|GLOBAL_VALID_READY_PIPELINE_INST|GLOBAL_PIPELINE_INST|GLOBAL_OUT_REG_WIRE_CONNECT|GLOBAL_IN_REG_WIRE_CONNECT|DECL_INPUT|DECL_OUTPUT|DECL_INPUT_REG|DECL_OUTPUT_REG|MAIN_MHZ|MAIN|MAIN_SYN_MHZ|CLOCK_CROSSING|ARRAY_SET|ARRAY_1SHIFT_INTO_BOTTOM|ARRAY_1SHIFT_INTO_TOP|FIFO_FWFT|stream|uint\\d+_uint\\d+|int\\d+_int\\d+)\\b"
+        }
+      ]
+    },
+    "pipelinec-types": {
+      "patterns": [
+        {
+          "name": "storage.type.hardware.pipelinec",
+          "match": "\\b(u?int(?:[1-9]|[1-9][0-9]|[1-9][0-9]{2})_t|float_\\d+_\\d+_t|bit_t)\\b"
+        }
+      ]
+    }
+  }
+}

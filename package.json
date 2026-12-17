@@ -2,7 +2,7 @@
   "name": "rtl-studio",
   "displayName": "RTLStudio",
   "description": "VHDL-2019, Verilog-2005, and SystemVerilog-2023 syntax highlighting, code navigation, real-time slang/ghdl linting, design hierarchy, and interactive RTL/testbench diagrams.",
-  "version": "0.10.3",
+  "version": "0.11.0",
   "publisher": "2siliconai",
   "repository": {
     "type": "git",
@@ -37,7 +37,14 @@
     "onView:rtlStudio.projectsView",
     "onView:rtlStudio.filesView",
     "onView:rtlStudio.configurationView",
-    "onCommand:rtlStudio.openSidebar"
+    "onCommand:rtlStudio.openSidebar",
+    "onLanguage:pipelinec",
+    "onLanguage:pypeline",
+    "onCommand:rtlStudio.pipelinecCompile",
+    "onCommand:rtlStudio.pipelinecSimulate",
+    "onCommand:rtlStudio.pipelinecSimulateWaveform",
+    "onCommand:rtlStudio.pipelinecOpenSchematic",
+    "onCommand:rtlStudio.installPipelinec"
   ],
   "main": "./src/extension.js",
   "contributes": {
@@ -83,6 +90,31 @@
           ".vht"
         ],
         "configuration": "./language-configuration-vhdl.json"
+      },
+      {
+        "id": "pipelinec",
+        "aliases": [
+          "PipelineC",
+          "pipelinec"
+        ],
+        "extensions": [
+          ".pc",
+          ".pch",
+          ".pipelinec"
+        ],
+        "configuration": "./language-configuration-pipelinec.json"
+      },
+      {
+        "id": "pypeline",
+        "aliases": [
+          "Pypeline",
+          "pypeline"
+        ],
+        "extensions": [
+          ".pyp",
+          ".pypeline"
+        ],
+        "configuration": "./language-configuration-pypeline.json"
       }
     ],
     "grammars": [
@@ -100,6 +132,31 @@
         "language": "vhdl",
         "scopeName": "source.vhdl",
         "path": "./syntaxes/vhdl.tmLanguage.json"
+      },
+      {
+        "language": "pipelinec",
+        "scopeName": "source.pipelinec",
+        "path": "./syntaxes/pipelinec.tmLanguage.json"
+      },
+      {
+        "scopeName": "pipelinec.injection",
+        "path": "./syntaxes/pipelinec.injection.tmLanguage.json",
+        "injectTo": [
+          "source.c",
+          "source.cpp"
+        ]
+      },
+      {
+        "language": "pypeline",
+        "scopeName": "source.pypeline",
+        "path": "./syntaxes/pypeline.tmLanguage.json"
+      },
+      {
+        "scopeName": "pypeline.injection",
+        "path": "./syntaxes/pypeline.injection.tmLanguage.json",
+        "injectTo": [
+          "source.python"
+        ]
       }
     ],
     "views": {
@@ -352,6 +409,31 @@
         "command": "rtlStudio.sendSignalToWaveform",
         "title": "RTLStudio: Send Signal to Waveform (WCP)",
         "icon": "$(pulse)"
+      },
+      {
+        "command": "rtlStudio.pipelinecCompile",
+        "title": "RTLStudio: PipelineC/Pypeline \u2014 Compile to VHDL/Verilog",
+        "icon": "$(tools)"
+      },
+      {
+        "command": "rtlStudio.pipelinecSimulate",
+        "title": "RTLStudio: PipelineC/Pypeline \u2014 Simulate",
+        "icon": "$(play)"
+      },
+      {
+        "command": "rtlStudio.pipelinecSimulateWaveform",
+        "title": "RTLStudio: PipelineC/Pypeline \u2014 Simulate + Waveform",
+        "icon": "$(pulse)"
+      },
+      {
+        "command": "rtlStudio.pipelinecOpenSchematic",
+        "title": "RTLStudio: PipelineC/Pypeline \u2014 Open Generated Schematic",
+        "icon": "$(circuit-board)"
+      },
+      {
+        "command": "rtlStudio.installPipelinec",
+        "title": "RTLStudio: Install PipelineC / Pypeline",
+        "icon": "$(cloud-download)"
       }
     ],
     "menus": {
@@ -365,6 +447,26 @@
           "command": "rtlStudio.showFsmDiagram",
           "when": "resourceExtname == .sv || resourceExtname == .v || resourceExtname == .svh || resourceExtname == .vhd || resourceExtname == .vhdl || editorLangId == systemverilog || editorLangId == verilog || editorLangId == vhdl",
           "group": "navigation@2"
+        },
+        {
+          "command": "rtlStudio.pipelinecCompile",
+          "when": "resourceLangId == pipelinec || resourceLangId == pypeline || resourceLangId == c || resourceLangId == python",
+          "group": "rtlStudio@10"
+        },
+        {
+          "command": "rtlStudio.pipelinecSimulate",
+          "when": "resourceLangId == pipelinec || resourceLangId == pypeline || resourceLangId == c || resourceLangId == python",
+          "group": "rtlStudio@11"
+        },
+        {
+          "command": "rtlStudio.pipelinecSimulateWaveform",
+          "when": "resourceLangId == pipelinec || resourceLangId == pypeline || resourceLangId == c || resourceLangId == python",
+          "group": "rtlStudio@12"
+        },
+        {
+          "command": "rtlStudio.pipelinecOpenSchematic",
+          "when": "resourceLangId == pipelinec || resourceLangId == pypeline || resourceLangId == c || resourceLangId == python",
+          "group": "rtlStudio@13"
         }
       ],
       "editor/title": [
@@ -377,6 +479,21 @@
           "command": "rtlStudio.openSidebar",
           "when": "resourceExtname == .sv || resourceExtname == .v || resourceExtname == .svh || resourceExtname == .vhd || resourceExtname == .vhdl || editorLangId == systemverilog || editorLangId == verilog || editorLangId == vhdl",
           "group": "navigation@2"
+        },
+        {
+          "command": "rtlStudio.pipelinecSimulateWaveform",
+          "when": "resourceLangId == pipelinec || resourceLangId == pypeline",
+          "group": "navigation@1"
+        },
+        {
+          "command": "rtlStudio.pipelinecCompile",
+          "when": "resourceLangId == pipelinec || resourceLangId == pypeline",
+          "group": "navigation@2"
+        },
+        {
+          "command": "rtlStudio.pipelinecOpenSchematic",
+          "when": "resourceLangId == pipelinec || resourceLangId == pypeline",
+          "group": "navigation@3"
         }
       ],
       "view/title": [
@@ -521,6 +638,26 @@
           "command": "rtlStudio.viewWaveform",
           "when": "view == rtlStudio.tbOutputView && (viewItem == tbWaveform || viewItem == tbResult)",
           "group": "inline@1"
+        },
+        {
+          "command": "rtlStudio.pipelinecSimulateWaveform",
+          "when": "view == rtlSchematic.hierarchyView && (viewItem == pipelinecUnit || viewItem == pypelineUnit)",
+          "group": "inline@1"
+        },
+        {
+          "command": "rtlStudio.pipelinecOpenSchematic",
+          "when": "view == rtlSchematic.hierarchyView && (viewItem == pipelinecUnit || viewItem == pypelineUnit)",
+          "group": "inline@2"
+        },
+        {
+          "command": "rtlStudio.pipelinecSimulate",
+          "when": "view == rtlSchematic.hierarchyView && (viewItem == pipelinecUnit || viewItem == pypelineUnit)",
+          "group": "rtlStudio@1"
+        },
+        {
+          "command": "rtlStudio.pipelinecCompile",
+          "when": "view == rtlSchematic.hierarchyView && (viewItem == pipelinecUnit || viewItem == pypelineUnit)",
+          "group": "rtlStudio@2"
         }
       ]
     },
@@ -682,6 +819,68 @@
           "default": 0,
           "scope": "application",
           "description": "TCP port for the Waveform Control Protocol (WCP) server (Surfer/VaporView) on 127.0.0.1."
+        },
+        "rtlStudio.pipelinecPath": {
+          "type": "string",
+          "default": "",
+          "description": "Path to the PipelineC/Pypeline compiler executable (`pypelinec` or `pipelinec`) or the PipelineC repository root. Leave blank for auto-detection.",
+          "scope": "application"
+        },
+        "rtlStudio.pipelinecMode": {
+          "type": "string",
+          "enum": [
+            "comb",
+            "autopipeline"
+          ],
+          "default": "comb",
+          "enumDescriptions": [
+            "Combinational / fast compile (`--comb`) without timing-driven autopipelining",
+            "Full timing-driven autopipelining using configured FPGA/ASIC synthesis tool"
+          ],
+          "description": "Compilation mode for PipelineC and Pypeline designs.",
+          "scope": "application"
+        },
+        "rtlStudio.pipelinecSimBackend": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "native",
+            "verilator",
+            "ghdl",
+            "cxxrtl",
+            "cocotb",
+            "modelsim"
+          ],
+          "default": "auto",
+          "enumDescriptions": [
+            "Auto-select: native Python simulation for Pypeline, Verilator for PipelineC",
+            "Pypeline native Python simulator (outputs VCD/FST directly)",
+            "PipelineC/PypelineC --sim --verilator",
+            "PipelineC/PypelineC --sim --ghdl",
+            "PipelineC/PypelineC --sim --cxxrtl",
+            "PipelineC/PypelineC --sim --cocotb",
+            "PipelineC/PypelineC --sim --modelsim"
+          ],
+          "description": "Simulation backend used when running PipelineC or Pypeline designs.",
+          "scope": "application"
+        },
+        "rtlStudio.pipelinecAutoOpenWaveform": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically open generated .fst/.vcd waveforms in VaporView after a waveform-enabled PipelineC/Pypeline simulation.",
+          "scope": "application"
+        },
+        "rtlStudio.pipelinecCompileArgs": {
+          "type": "string",
+          "default": "",
+          "description": "Additional CLI arguments passed to `pipelinec`/`pypelinec` during compilation.",
+          "scope": "application"
+        },
+        "rtlStudio.pipelinecSimArgs": {
+          "type": "string",
+          "default": "",
+          "description": "Additional CLI arguments passed to `pipelinec`/`pypelinec` (or Pypeline native Python script) during simulation.",
+          "scope": "application"
         }
       }
     },
@@ -712,7 +911,10 @@
     "hdl",
     "yosys",
     "slang",
-    "ghdl"
+    "ghdl",
+    "pipelinec",
+    "pypeline",
+    "hls"
   ],
   "extensionDependencies": [
     "lramseyer.vaporview"

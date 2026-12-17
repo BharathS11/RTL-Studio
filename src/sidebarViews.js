@@ -16,6 +16,7 @@ const {
   formatSingleStandard
 } = require('./languageStandards');
 const { TOOL_ARG_KEYS } = require('./toolArgs');
+const { detectPypelinecKind, resolvePipelinecExecutable } = require('./pipelinecSupport');
 
 // ---------------------------------------------------------------------------
 // 1. Projects View
@@ -142,7 +143,10 @@ class FilesLibrariesTreeProvider {
       return lib.files.map(relFile => {
         const abs = resolveFromRoot(this.pm.workspaceRoot, relFile);
         const ext = path.extname(relFile).toLowerCase();
-        const badge = ext === '.vhd' || ext === '.vhdl' ? '(VHD)' : ext === '.v' ? '(V)' : '(SV)';
+        const pcKind = detectPypelinecKind(abs);
+        const badge = pcKind === 'pipelinec' ? '(PC)'
+          : pcKind === 'pypeline' ? '(PYP)'
+          : (ext === '.vhd' || ext === '.vhdl') ? '(VHD)' : ext === '.v' ? '(V)' : '(SV)';
         const item = new vscode.TreeItem(
           `${path.basename(relFile)} ${badge}`,
           vscode.TreeItemCollapsibleState.None
@@ -152,7 +156,9 @@ class FilesLibrariesTreeProvider {
         item.relPath = relFile;
         item.file = abs;
         item.fileLanguage = detectFileLanguage(relFile);
-        item.contextValue = (ext === '.vhd' || ext === '.vhdl') ? 'vhdlFile' : 'svFile';
+        item.contextValue = pcKind === 'pipelinec' ? 'pipelinecFile'
+          : pcKind === 'pypeline' ? 'pypelineFile'
+          : (ext === '.vhd' || ext === '.vhdl') ? 'vhdlFile' : 'svFile';
         const fileOverride = typeof this.pm.getFileLanguageOverride === 'function'
           ? this.pm.getFileLanguageOverride(lib.name, relFile)
           : '';
@@ -217,6 +223,9 @@ class TasksTreeProvider {
       { label: 'Re-index HDL Workspace', cmd: 'rtlSchematic.refreshHierarchy', icon: 'refresh' },
       { label: 'Open Active File Schematic', cmd: 'rtlSchematic.openDiagram', icon: 'circuit-board' },
       { label: 'View Waveform (.fst)', cmd: 'rtlStudio.viewWaveform', icon: 'pulse' },
+      { label: 'PipelineC/Pypeline: Compile to VHDL/Verilog', cmd: 'rtlStudio.pipelinecCompile', icon: 'tools' },
+      { label: 'PipelineC/Pypeline: Simulate + Waveform', cmd: 'rtlStudio.pipelinecSimulateWaveform', icon: 'pulse' },
+      { label: 'PipelineC/Pypeline: Open Generated Schematic', cmd: 'rtlStudio.pipelinecOpenSchematic', icon: 'circuit-board' },
       { label: 'Clean Simulation Results (wipe sim/work)', cmd: 'rtlStudio.cleanSimResults', icon: 'trash' },
       { label: 'Show RTL Studio Output Log', cmd: 'rtlStudio.showOutput', icon: 'output' },
       { label: 'Import filelist.f into Libraries', cmd: 'rtlStudio.importFilelist', icon: 'cloud-download' },
@@ -251,7 +260,11 @@ class TestbenchesTreeProvider {
       item.moduleType = tb.name;
       item.file = tb.file;
       item.isVhdl = tb.isVhdl;
+      item.isPipelinec = Boolean(tb.isPipelinec);
+      item.isPypeline = Boolean(tb.isPypeline);
       item.contextValue = 'hdlTestbench';
+      if (tb.isPipelinec) item.description = 'PipelineC';
+      else if (tb.isPypeline) item.description = 'Pypeline';
       item.tooltip = `${tb.name} — ${tb.file}`;
       item.iconPath = new vscode.ThemeIcon('beaker');
       item.command = {
@@ -411,6 +424,22 @@ async function verifyToolchainSetup() {
     });
   }
 
+  const pcExec = resolvePipelinecExecutable(cfg.get('pipelinecPath', '') || '');
+  if (pcExec && pcExec.found) {
+    results.push({
+      name: 'PipelineC / Pypeline',
+      ok: true,
+      version: path.basename(pcExec.bin)
+    });
+  } else {
+    results.push({
+      name: 'PipelineC / Pypeline',
+      ok: false,
+      status: 'info',
+      version: 'Optional — click Install PipelineC / Pypeline'
+    });
+  }
+
   if (vscode.extensions && typeof vscode.extensions.getExtension === 'function') {
     const vv = vscode.extensions.getExtension('lramseyer.vaporview');
     results.push({
@@ -425,6 +454,7 @@ async function verifyToolchainSetup() {
 const GLOBAL_TOOL_KEYS = new Set([
   'yosysPath', 'slangPath', 'ghdlPath', 'dotPath',
   'veribleFormatPath', 'veribleLintPath',
+  'pipelinecPath', 'pipelinecMode', 'pipelinecSimBackend', 'pipelinecAutoOpenWaveform',
   'enableLinting', 'lintOnOpen', 'showCodeLenses', 'hideClkRstByDefault',
   ...TOOL_ARG_KEYS
 ]);
@@ -520,6 +550,8 @@ class ConfigurationWebviewProvider {
         webviewView.webview.postMessage({ type: 'verifyResults', results });
       } else if (msg.type === 'setupToolchain') {
         await vscode.commands.executeCommand('rtlStudio.setupToolchain');
+      } else if (msg.type === 'installPipelinec') {
+        await vscode.commands.executeCommand('rtlStudio.installPipelinec');
       } else if (msg.type === 'checkUpdates') {
         await vscode.commands.executeCommand('rtlStudio.checkForUpdates');
       } else if (msg.type === 'openGlobalSettings') {
@@ -564,6 +596,7 @@ class ConfigurationWebviewProvider {
 </head>
 <body>
   <button class="primary" id="btnSetupToolchain">Install / Locate Toolchain</button>
+  <button class="primary" id="btnInstallPipelinec">Install PipelineC / Pypeline</button>
   <button class="primary" id="btnVerify">Verify Setup</button>
   <div id="verifyBox"></div>
   <button class="primary" id="btnCheckUpdates">Check for Updates (GitHub)</button>
@@ -577,6 +610,7 @@ class ConfigurationWebviewProvider {
   const $ = id => document.getElementById(id);
 
   $('btnSetupToolchain').onclick = () => vscode.postMessage({ type: 'setupToolchain' });
+  $('btnInstallPipelinec').onclick = () => vscode.postMessage({ type: 'installPipelinec' });
   $('btnCheckUpdates').onclick = () => vscode.postMessage({ type: 'checkUpdates' });
   $('btnVerify').onclick = () => {
     $('verifyBox').style.display = 'block';

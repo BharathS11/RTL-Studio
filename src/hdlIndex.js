@@ -2,10 +2,19 @@
 
 const fs = require('fs');
 const path = require('path');
+const {
+  PIPELINEC_DEDICATED_EXTS,
+  PYPELINE_DEDICATED_EXTS,
+  detectPypelinecKind,
+  maskCComments,
+  maskPyComments,
+  parsePipelinecFile,
+  parsePypelineFile
+} = require('./pipelinecSupport');
 
 const SV_EXTS = new Set(['.sv', '.svh', '.sva', '.svp', '.v', '.vh', '.vl']);
 const VHDL_EXTS = new Set(['.vhd', '.vhdl', '.vho', '.vht']);
-const ALL_HDL_EXTS = new Set([...SV_EXTS, ...VHDL_EXTS]);
+const ALL_HDL_EXTS = new Set([...SV_EXTS, ...VHDL_EXTS, ...PIPELINEC_DEDICATED_EXTS, ...PYPELINE_DEDICATED_EXTS]);
 
 const SV_KEYWORDS = new Set([
   'module', 'endmodule', 'interface', 'endinterface', 'package', 'endpackage',
@@ -40,12 +49,22 @@ const VHDL_KEYWORDS = new Set([
   'positive', 'boolean', 'bit', 'bit_vector', 'string', 'time', 'real'
 ]);
 
-function isHdlFile(filePath) {
-  return ALL_HDL_EXTS.has(path.extname(filePath).toLowerCase());
+function isHdlFile(filePath, text) {
+  if (!filePath) return false;
+  if (ALL_HDL_EXTS.has(path.extname(filePath).toLowerCase())) return true;
+  return detectPypelinecKind(filePath, text) !== null;
 }
 
 function isVhdlFile(filePath) {
   return VHDL_EXTS.has(path.extname(filePath).toLowerCase());
+}
+
+function isPipelinecFile(filePath, text) {
+  return detectPypelinecKind(filePath, text) === 'pipelinec';
+}
+
+function isPypelineFile(filePath, text) {
+  return detectPypelinecKind(filePath, text) === 'pypeline';
 }
 
 /**
@@ -623,19 +642,28 @@ class HdlProjectIndex {
 
   indexFileText(filePath, text, meta = {}) {
     const abs = path.resolve(filePath);
-    if (!isHdlFile(abs)) return false;
+    if (!isHdlFile(abs, text)) return false;
     const existing = this.fileData.get(abs);
     if (existing && existing.text === text) {
       if (meta.mtimeMs !== undefined) existing.mtimeMs = meta.mtimeMs;
       if (meta.size !== undefined) existing.size = meta.size;
       return false;
     }
-    const isVhdl = isVhdlFile(abs);
-    const parsed = isVhdl ? parseVhdlFile(abs, text) : parseSvFile(abs, text);
+    const pKind = detectPypelinecKind(abs, text);
+    const isVhdl = !pKind && isVhdlFile(abs);
+    const parsed = pKind === 'pipelinec'
+      ? parsePipelinecFile(abs, text)
+      : pKind === 'pypeline'
+        ? parsePypelineFile(abs, text)
+        : isVhdl
+          ? parseVhdlFile(abs, text)
+          : parseSvFile(abs, text);
     this.fileData.set(abs, {
       ...parsed,
       text,
       isVhdl,
+      isPipelinec: pKind === 'pipelinec',
+      isPypeline: pKind === 'pypeline',
       mtimeMs: meta.mtimeMs !== undefined ? meta.mtimeMs : (existing ? existing.mtimeMs : 0),
       size: meta.size !== undefined ? meta.size : Buffer.byteLength(text, 'utf8')
     });
@@ -645,7 +673,7 @@ class HdlProjectIndex {
   indexFileFromDisk(filePath) {
     try {
       const abs = path.resolve(filePath);
-      if (!isHdlFile(abs) || !fs.existsSync(abs)) return false;
+      if (!fs.existsSync(abs) || !isHdlFile(abs)) return false;
       const stat = fs.statSync(abs);
       if (!stat.isFile()) return false;
       const existing = this.fileData.get(abs);
@@ -671,6 +699,8 @@ class HdlProjectIndex {
       name === 'work' ||
       name === 'xsim.dir' ||
       name === 'oss-cad-suite' ||
+      name === 'pipelinec_output' ||
+      name === '__pycache__' ||
       name.endsWith('.sim') ||
       name.endsWith('.cache') ||
       name.endsWith('.runs')
@@ -684,10 +714,11 @@ class HdlProjectIndex {
       let entries;
       try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch (_) { return; }
       for (const e of entries) {
+        const full = path.join(dir, e.name);
         if (e.isDirectory()) {
-          if (!this._shouldSkipDir(e.name)) walk(path.join(dir, e.name), depth + 1);
-        } else if (e.isFile() && isHdlFile(e.name)) {
-          found.push(path.join(dir, e.name));
+          if (!this._shouldSkipDir(e.name)) walk(full, depth + 1);
+        } else if (e.isFile() && isHdlFile(full)) {
+          found.push(full);
         }
       }
     };
@@ -815,7 +846,11 @@ class HdlProjectIndex {
 
     for (const [filePath, data] of targets) {
       if (!data) continue;
-      const masked = maskCommentsAndStrings(data.text, data.isVhdl);
+      const masked = data.isPipelinec
+        ? maskCComments(data.text)
+        : data.isPypeline
+          ? maskPyComments(data.text)
+          : maskCommentsAndStrings(data.text, data.isVhdl);
       const lines = masked.split(/\r?\n/);
       for (let lineIdx = 0; lineIdx < lines.length; lineIdx++) {
         re.lastIndex = 0;
@@ -838,7 +873,11 @@ module.exports = {
   HdlProjectIndex,
   isHdlFile,
   isVhdlFile,
+  isPipelinecFile,
+  isPypelineFile,
   maskCommentsAndStrings,
   SV_EXTS,
-  VHDL_EXTS
+  VHDL_EXTS,
+  PIPELINEC_DEDICATED_EXTS,
+  PYPELINE_DEDICATED_EXTS
 };

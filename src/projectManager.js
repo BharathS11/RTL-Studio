@@ -3,7 +3,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { isHdlFile, isVhdlFile } = require('./hdlIndex');
+const { isHdlFile, isVhdlFile, isPipelinecFile, isPypelineFile } = require('./hdlIndex');
 const settingsStore = require('./settingsStore');
 const {
   normalizeLanguageStandards,
@@ -71,6 +71,8 @@ function shouldSkipDir(name) {
     name === 'work' ||
     name === 'xsim.dir' ||
     name === 'oss-cad-suite' ||
+    name === 'pipelinec_output' ||
+    name === '__pycache__' ||
     name.endsWith('.sim') ||
     name.endsWith('.cache') ||
     name.endsWith('.runs')
@@ -84,10 +86,11 @@ function scanHdlFiles(dirPath, maxDepth = 5) {
     let entries;
     try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch (_) { return; }
     for (const e of entries) {
+      const full = path.join(dir, e.name);
       if (e.isDirectory()) {
-        if (!shouldSkipDir(e.name)) walk(path.join(dir, e.name), depth + 1);
-      } else if (e.isFile() && isHdlFile(e.name)) {
-        out.push(path.join(dir, e.name));
+        if (!shouldSkipDir(e.name)) walk(full, depth + 1);
+      } else if (e.isFile() && isHdlFile(full)) {
+        out.push(full);
       }
     }
   };
@@ -780,14 +783,17 @@ class RtlProjectManager {
         if (!s.file || !this.isFileInActiveProject(s.file)) continue;
         const lower = s.name.toLowerCase();
         const inTbDir = /(?:^|[/\\])tb(?:[/\\]|$)/i.test(s.file);
-        if (lower.startsWith('tb_') || lower.endsWith('_tb') || lower.includes('testbench') || inTbDir) {
+        const isPipelinecMain = Boolean((s.isPipelinec || s.isPypeline) && s.isMain);
+        if (isPipelinecMain || lower.startsWith('tb_') || lower.endsWith('_tb') || lower.includes('testbench') || inTbDir) {
           if (!seen.has(s.name)) {
             seen.add(s.name);
             entries.push({
               name: s.name,
               file: s.file,
               line: s.line,
-              isVhdl: s.isVhdl
+              isVhdl: s.isVhdl,
+              isPipelinec: Boolean(s.isPipelinec),
+              isPypeline: Boolean(s.isPypeline)
             });
           }
         }
@@ -796,32 +802,40 @@ class RtlProjectManager {
 
     // 2. Check active project's `tb` library files or tb_* / *_tb library files
     for (const f of this.getResolvedLibraryFiles()) {
-      if (f.library.toLowerCase() === 'tb' || /^tb_|_tb\.|testbench/i.test(path.basename(f.absPath))) {
+      const isPc = isPipelinecFile(f.absPath);
+      const isPyp = isPypelineFile(f.absPath);
+      if (f.library.toLowerCase() === 'tb' || /^tb_|_tb\.|testbench|sim_/i.test(path.basename(f.absPath)) || isPc || isPyp) {
         const base = path.basename(f.absPath, path.extname(f.absPath));
-        if (!seen.has(base)) {
+        if (!seen.has(base) && !entries.some(e => path.resolve(e.file) === path.resolve(f.absPath))) {
           seen.add(base);
           entries.push({
             name: base,
             file: f.absPath,
             line: 0,
-            isVhdl: f.isVhdl
+            isVhdl: f.isVhdl,
+            isPipelinec: isPc,
+            isPypeline: isPyp
           });
         }
       }
     }
 
-    // 3. Fallback: scan active project's RTL source folders for tb_* / *_tb files not yet indexed
+    // 3. Fallback: scan active project's RTL source folders for tb_* / *_tb or PipelineC/Pypeline files not yet indexed
     for (const absFile of this.getProjectSourceFiles()) {
       const base = path.basename(absFile, path.extname(absFile));
       const inTbDir = /(?:^|[/\\])tb(?:[/\\]|$)/i.test(absFile);
-      if (/^tb_|_tb$|testbench/i.test(base) || inTbDir) {
+      const isPc = isPipelinecFile(absFile);
+      const isPyp = isPypelineFile(absFile);
+      if (/^tb_|_tb$|testbench|^sim_/i.test(base) || inTbDir || isPc || isPyp) {
         if (!seen.has(base) && !entries.some(e => path.resolve(e.file) === path.resolve(absFile))) {
           seen.add(base);
           entries.push({
             name: base,
             file: absFile,
             line: 0,
-            isVhdl: isVhdlFile(absFile)
+            isVhdl: isVhdlFile(absFile),
+            isPipelinec: isPc,
+            isPypeline: isPyp
           });
         }
       }
@@ -1064,7 +1078,7 @@ class RtlProjectManager {
 
   exportBundle(extensionSettings) {
     return {
-      version: '0.10.3',
+      version: '0.11.0',
       exportedAt: new Date().toISOString(),
       activeProject: this.activeProjectName,
       projects: this.projects,

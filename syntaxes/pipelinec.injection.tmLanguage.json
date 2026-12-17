@@ -1,0 +1,23 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "scopeName": "pipelinec.injection",
+  "injectionSelector": "L:source.c -comment -string, L:source.cpp -comment -string",
+  "patterns": [
+    {
+      "name": "meta.preprocessor.pragma.pipelinec",
+      "match": "^\\s*(#\\s*pragma)\\s+(MAIN_MHZ|MAIN_SYN_MHZ|MAIN_GROUP|MAIN|PART|FUNC_WIRES|FUNC_LATENCY|FUNC_MARK_DEBUG|ASYNC_WIRE|FEEDBACK|CLOCK_CROSSING|NO_AUTO_PIPELINE)\\b",
+      "captures": {
+        "1": { "name": "keyword.control.directive.pragma.pipelinec" },
+        "2": { "name": "entity.name.tag.pragma.pipelinec" }
+      }
+    },
+    {
+      "name": "support.function.macro.pipelinec",
+      "match": "\\b(WIRE_READ|WIRE_WRITE|GLOBAL_VALID_READY_PIPELINE_INST|GLOBAL_PIPELINE_INST|DECL_INPUT|DECL_OUTPUT|DECL_INPUT_REG|DECL_OUTPUT_REG|CLOCK_CROSSING|FIFO_FWFT)\\b"
+    },
+    {
+      "name": "storage.type.hardware.pipelinec",
+      "match": "\\b(u?int(?:[1-9]|[1-9][0-9]|[1-9][0-9]{2})_t|float_\\d+_\\d+_t)\\b"
+    }
+  ]
+}

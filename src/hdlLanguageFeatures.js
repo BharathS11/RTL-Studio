@@ -2,14 +2,32 @@
 
 const path = require('path');
 const vscode = require('vscode');
-const { isVhdlFile } = require('./hdlIndex');
+const { isVhdlFile, SV_EXTS, VHDL_EXTS } = require('./hdlIndex');
+const { detectPypelinecKind } = require('./pipelinecSupport');
 
 const HDL_SELECTOR = [
   { language: 'systemverilog', scheme: 'file' },
   { language: 'verilog', scheme: 'file' },
   { language: 'vhdl', scheme: 'file' },
-  { scheme: 'file', pattern: '**/*.{sv,svh,sva,svp,v,vh,vl,vhd,vhdl,vho,vht}' }
+  { language: 'pipelinec', scheme: 'file' },
+  { language: 'pypeline', scheme: 'file' },
+  { language: 'c', scheme: 'file' },
+  { language: 'python', scheme: 'file' },
+  { scheme: 'file', pattern: '**/*.{sv,svh,sva,svp,v,vh,vl,vhd,vhdl,vho,vht,pc,pch,pipelinec,pyp,pypeline}' }
 ];
+
+function getDocKind(doc) {
+  if (!doc || !doc.uri || !doc.uri.fsPath) return null;
+  const lang = doc.languageId;
+  const fsPath = doc.uri.fsPath;
+  const ext = path.extname(fsPath).toLowerCase();
+  if (lang === 'vhdl' || VHDL_EXTS.has(ext)) return 'vhdl';
+  if (lang === 'systemverilog' || lang === 'verilog' || SV_EXTS.has(ext)) return 'sv';
+  if (lang === 'pipelinec') return 'pipelinec';
+  if (lang === 'pypeline') return 'pypeline';
+  const text = typeof doc.getText === 'function' ? doc.getText() : '';
+  return detectPypelinecKind(fsPath, text);
+}
 
 function toSymbolKind(kind) {
   switch (kind) {
@@ -163,8 +181,83 @@ function buildInstantiationSnippet(sym) {
   return lines.join('\n');
 }
 
-function getLanguageTemplates(isVhdl) {
-  if (isVhdl) {
+function getLanguageTemplates(docKind) {
+  if (docKind === 'pipelinec') {
+    return [
+      {
+        label: 'pragma_main_mhz',
+        detail: 'PipelineC #pragma MAIN_MHZ top-level hardware function',
+        body: '#pragma PART "${1:xc7a35ticsg324-1l}"\n#include "uintN_t.h"\n\n#pragma MAIN_MHZ ${2:top_main} ${3:100.0}\n${4:uint1_t} ${2:top_main}(${5:uint1_t in_sig}) {\n  static ${6:uint32_t} counter = 0;\n  counter += 1;\n  $0\n  return counter == 0;\n}'
+      },
+      {
+        label: 'pragma_part',
+        detail: 'PipelineC target FPGA part pragma',
+        body: '#pragma PART "${1:xc7a35ticsg324-1l}"'
+      },
+      {
+        label: 'pragma_main',
+        detail: 'PipelineC #pragma MAIN entry point',
+        body: '#pragma MAIN ${1:app}\nvoid ${1:app}() {\n  $0\n}'
+      },
+      {
+        label: 'wire_read_write',
+        detail: 'PipelineC global wire read/write pattern',
+        body: '${1:uint32_t} ${2:val};\nWIRE_READ(${1:uint32_t}, ${2:val}, ${3:global_wire});\nWIRE_WRITE(${1:uint32_t}, ${3:global_wire}, ${4:next_val});'
+      },
+      {
+        label: 'valid_ready_pipeline',
+        detail: 'PipelineC GLOBAL_VALID_READY_PIPELINE_INST',
+        body: 'GLOBAL_VALID_READY_PIPELINE_INST(${1:my_pipe}, ${2:out_t}, ${3:work_fn}, ${4:in_t}, ${5:16})'
+      },
+      {
+        label: 'uintN_t',
+        detail: 'PipelineC arbitrary bit-width unsigned integer',
+        body: 'uint${1:16}_t ${2:sig}'
+      },
+      {
+        label: 'intN_t',
+        detail: 'PipelineC arbitrary bit-width signed integer',
+        body: 'int${1:16}_t ${2:sig}'
+      }
+    ];
+  }
+
+  if (docKind === 'pypeline') {
+    return [
+      {
+        label: 'pypeline_main',
+        detail: 'Pypeline @MAIN clocked hardware function',
+        body: 'from pypeline import *\n\n@MAIN(${1:25.0})\ndef ${2:blink}() -> ${3:uint1_t}:\n    counter: Reg[${4:uint25_t}] = 0\n    counter += 1\n    $0\n    return counter >> 24'
+      },
+      {
+        label: 'pypeline_clk_rst',
+        detail: 'Pypeline clock + reset + @MAIN template',
+        body: 'from pypeline import *\n\npll_rst: Wire[uint1_t] = make_reset()\nclk = make_clock(${1:25.0}, reset=pll_rst)\n\n@MAIN(clk)\ndef ${2:top_main}() -> ${3:uint1_t}:\n    reg_q: Reg[${4:uint32_t}] = 0\n    reg_q += 1\n    $0\n    return reg_q & 1'
+      },
+      {
+        label: 'pypeline_interface',
+        detail: 'Pypeline @interface bundle class',
+        body: '@interface\nclass ${1:AxisBus}:\n    valid: Output[uint1_t]\n    ready: Input[uint1_t]\n    data: Output[${2:uint32_t}]'
+      },
+      {
+        label: 'pypeline_pure',
+        detail: 'Pypeline @pure combinational helper function',
+        body: '@pure\ndef ${1:comb_add}(a: ${2:uint16_t}, b: ${2:uint16_t}) -> ${2:uint16_t}:\n    return a + b'
+      },
+      {
+        label: 'Reg',
+        detail: 'Pypeline synchronous register variable',
+        body: '${1:state}: Reg[${2:uint32_t}] = ${3:0}'
+      },
+      {
+        label: 'Wire',
+        detail: 'Pypeline combinational wire variable',
+        body: '${1:sig}: Wire[${2:uint1_t}]'
+      }
+    ];
+  }
+
+  if (docKind === 'vhdl') {
     return [
       {
         label: 'entity',
@@ -223,13 +316,40 @@ function getLanguageTemplates(isVhdl) {
   ];
 }
 
+const PIPELINEC_BUILTIN_TYPES = [
+  'uint1_t', 'uint2_t', 'uint4_t', 'uint8_t', 'uint12_t', 'uint16_t', 'uint24_t', 'uint32_t', 'uint64_t',
+  'int8_t', 'int16_t', 'int32_t', 'int64_t', 'float_8_23_t', 'float_11_52_t'
+];
+
 /**
- * Simple, deterministic indentation formatter for SV/Verilog and VHDL.
+ * Simple, deterministic indentation formatter for SV/Verilog, VHDL, and PipelineC.
  */
 function formatHdlDocument(doc, options) {
-  const isVhdl = isVhdlFile(doc.uri.fsPath);
+  const docKind = getDocKind(doc);
+  if (!docKind || docKind === 'pypeline') return [];
+  const isVhdl = docKind === 'vhdl';
+  const isPipelinec = docKind === 'pipelinec';
   const tab = options.insertSpaces ? ' '.repeat(options.tabSize) : '\t';
   const lines = doc.getText().split(/\r?\n/);
+
+  if (isPipelinec) {
+    let indent = 0;
+    const formatted = [];
+    for (const raw of lines) {
+      const trimmed = raw.trim();
+      if (!trimmed) { formatted.push(''); continue; }
+      if (trimmed.startsWith('#')) { formatted.push(trimmed); continue; }
+      const codeOnly = trimmed.replace(/\/\/.*$/, '');
+      if (/^\}/.test(codeOnly)) indent = Math.max(0, indent - 1);
+      formatted.push(tab.repeat(indent) + trimmed);
+      const opens = (codeOnly.match(/\{/g) || []).length;
+      const closes = (codeOnly.match(/\}/g) || []).length;
+      const net = opens - (codeOnly.startsWith('}') ? closes - 1 : closes);
+      indent = Math.max(0, indent + net);
+    }
+    const fullRange = new vscode.Range(new vscode.Position(0, 0), doc.lineAt(doc.lineCount - 1).range.end);
+    return [vscode.TextEdit.replace(fullRange, formatted.join('\n'))];
+  }
 
   let indent = 0;
   const formatted = [];
@@ -283,13 +403,15 @@ function registerHdlLanguageFeatures(context, index) {
 
   // 1. Go to Definition & Go to Declaration (F12 / Cmd+Click)
   const resolveDefLinks = (doc, position) => {
+    const docKind = getDocKind(doc);
+    if (!docKind) return null;
     index.ensureProjectIndexed(doc.uri.fsPath);
     const info = getWordAndScopeAt(doc, position);
     if (!info) return null;
     const defs = index.findDefinitions(info.word, {
       currentFile: doc.uri.fsPath,
       scopePrefix: info.scopePrefix,
-      isVhdl: isVhdlFile(doc.uri.fsPath)
+      isVhdl: docKind === 'vhdl'
     });
     if (!defs.length) return null;
     return defs.slice(0, 5).map(d => symToLocationLink(d, info.wordRange));
@@ -304,10 +426,12 @@ function registerHdlLanguageFeatures(context, index) {
   // 2. Go to Implementation (VHDL entity -> architecture, SV instance -> module)
   subs.push(vscode.languages.registerImplementationProvider(HDL_SELECTOR, {
     provideImplementation(doc, position) {
+      const docKind = getDocKind(doc);
+      if (!docKind) return null;
       index.ensureProjectIndexed(doc.uri.fsPath);
       const info = getWordAndScopeAt(doc, position);
       if (!info) return null;
-      const isVhdl = isVhdlFile(doc.uri.fsPath);
+      const isVhdl = docKind === 'vhdl';
       const word = info.word;
       const all = index.getAllSymbols();
 
@@ -318,13 +442,13 @@ function registerHdlLanguageFeatures(context, index) {
         if (archs.length) return archs.map(symToLocation);
       }
 
-      // SV/Verilog: if on an instance name, jump to its target module definition
+      // SV/Verilog/PipelineC/Pypeline: if on an instance name, jump to its target module/function definition
       const localInst = index.getFileSymbols(doc.uri.fsPath).find(
         s => s.kind === 'instance' && s.name === word && s.targetType
       );
       const targetName = localInst ? localInst.targetType : word;
       const mods = all.filter(
-        s => (s.kind === 'module' || s.kind === 'interface' || s.kind === 'entity') &&
+        s => (s.kind === 'module' || s.kind === 'interface' || s.kind === 'entity' || ((docKind === 'pipelinec' || docKind === 'pypeline') && s.kind === 'function')) &&
           (isVhdl ? s.name.toLowerCase() === targetName.toLowerCase() : s.name === targetName)
       );
       return mods.length ? mods.map(symToLocation) : null;
@@ -334,10 +458,12 @@ function registerHdlLanguageFeatures(context, index) {
   // 3. Find All References (Shift+F12)
   subs.push(vscode.languages.registerReferenceProvider(HDL_SELECTOR, {
     provideReferences(doc, position) {
+      const docKind = getDocKind(doc);
+      if (!docKind) return [];
       index.ensureProjectIndexed(doc.uri.fsPath);
       const info = getWordAndScopeAt(doc, position);
       if (!info) return [];
-      const refs = index.findReferences(info.word, { isVhdl: isVhdlFile(doc.uri.fsPath) });
+      const refs = index.findReferences(info.word, { isVhdl: docKind === 'vhdl' });
       return refs.map(r => new vscode.Location(
         vscode.Uri.file(r.file),
         new vscode.Range(r.line, r.startCol, r.line, r.endCol)
@@ -348,10 +474,12 @@ function registerHdlLanguageFeatures(context, index) {
   // 4. Hover Information (signature, type, direction, file:line, doc comments)
   subs.push(vscode.languages.registerHoverProvider(HDL_SELECTOR, {
     provideHover(doc, position) {
+      const docKind = getDocKind(doc);
+      if (!docKind) return null;
       index.ensureProjectIndexed(doc.uri.fsPath);
       const info = getWordAndScopeAt(doc, position);
       if (!info) return null;
-      const isVhdl = isVhdlFile(doc.uri.fsPath);
+      const isVhdl = docKind === 'vhdl';
       const defs = index.findDefinitions(info.word, {
         currentFile: doc.uri.fsPath,
         scopePrefix: info.scopePrefix,
@@ -360,11 +488,12 @@ function registerHdlLanguageFeatures(context, index) {
       if (!defs.length) return null;
 
       const d = defs[0];
-      const langId = d.isVhdl ? 'vhdl' : 'systemverilog';
+      const langId = d.isPipelinec ? 'c' : d.isPypeline ? 'python' : d.isVhdl ? 'vhdl' : 'systemverilog';
       const md = new vscode.MarkdownString();
       md.appendCodeblock(d.detail || `${d.kind} ${d.name}`, langId);
       const rel = vscode.workspace.asRelativePath(d.file);
-      const meta = [`**${d.kind}**`];
+      const meta = [`**${d.isPipelinec ? 'PipelineC ' : d.isPypeline ? 'Pypeline ' : ''}${d.kind}**`];
+      if (d.clockMhz) meta.push(`\`${d.clockMhz} MHz\``);
       if (d.container) meta.push(`in \`${d.container}\``);
       meta.push(`\`${rel}:${d.line + 1}\``);
       md.appendMarkdown(meta.join(' · '));
@@ -378,6 +507,8 @@ function registerHdlLanguageFeatures(context, index) {
   // 5. Document Outline (Cmd+Shift+O)
   subs.push(vscode.languages.registerDocumentSymbolProvider(HDL_SELECTOR, {
     provideDocumentSymbols(doc) {
+      const docKind = getDocKind(doc);
+      if (!docKind) return [];
       index.ensureProjectIndexed(doc.uri.fsPath);
       const syms = index.getFileSymbols(doc.uri.fsPath);
       const topLevel = [];
@@ -440,11 +571,13 @@ function registerHdlLanguageFeatures(context, index) {
   // 7. Semantic Occurrence Highlighting (same file)
   subs.push(vscode.languages.registerDocumentHighlightProvider(HDL_SELECTOR, {
     provideDocumentHighlights(doc, position) {
+      const docKind = getDocKind(doc);
+      if (!docKind) return [];
       index.ensureProjectIndexed(doc.uri.fsPath);
       const info = getWordAndScopeAt(doc, position);
       if (!info) return [];
       const refs = index.findReferences(info.word, {
-        isVhdl: isVhdlFile(doc.uri.fsPath),
+        isVhdl: docKind === 'vhdl',
         onlyFile: doc.uri.fsPath
       });
       return refs.map(r => new vscode.DocumentHighlight(
@@ -457,15 +590,18 @@ function registerHdlLanguageFeatures(context, index) {
   // 8. Rename Refactoring (F2)
   subs.push(vscode.languages.registerRenameProvider(HDL_SELECTOR, {
     prepareRename(doc, position) {
+      if (!getDocKind(doc)) throw new Error('Place cursor on an HDL identifier to rename.');
       const info = getWordAndScopeAt(doc, position);
       if (!info) throw new Error('Place cursor on an HDL identifier to rename.');
       return info.wordRange;
     },
     provideRenameEdits(doc, position, newName) {
+      const docKind = getDocKind(doc);
+      if (!docKind) return null;
       index.ensureProjectIndexed(doc.uri.fsPath);
       const info = getWordAndScopeAt(doc, position);
       if (!info) return null;
-      const isVhdl = isVhdlFile(doc.uri.fsPath);
+      const isVhdl = docKind === 'vhdl';
       const defs = index.findDefinitions(info.word, { currentFile: doc.uri.fsPath, isVhdl });
       const isLocalOnly = defs.length > 0 && defs[0].file === path.resolve(doc.uri.fsPath) &&
         (defs[0].kind === 'signal' || defs[0].kind === 'localparam' || defs[0].kind === 'process');
@@ -490,22 +626,33 @@ function registerHdlLanguageFeatures(context, index) {
   // 9. Context-Aware IntelliSense Autocomplete + Auto-Instantiation Snippets + Templates
   subs.push(vscode.languages.registerCompletionItemProvider(HDL_SELECTOR, {
     provideCompletionItems(doc, position) {
+      const docKind = getDocKind(doc);
+      if (!docKind) return [];
       index.ensureProjectIndexed(doc.uri.fsPath);
-      const isVhdl = isVhdlFile(doc.uri.fsPath);
       const items = [];
       const seen = new Set();
 
       // Add language templates
-      for (const tpl of getLanguageTemplates(isVhdl)) {
+      for (const tpl of getLanguageTemplates(docKind)) {
         const ci = new vscode.CompletionItem(tpl.label, vscode.CompletionItemKind.Snippet);
         ci.detail = tpl.detail;
         ci.insertText = new vscode.SnippetString(tpl.body);
         items.push(ci);
       }
 
+      // Add PipelineC / Pypeline hardware bit-width types
+      if (docKind === 'pipelinec' || docKind === 'pypeline') {
+        for (const t of PIPELINEC_BUILTIN_TYPES) {
+          const ci = new vscode.CompletionItem(t, vscode.CompletionItemKind.TypeParameter);
+          ci.detail = `${docKind === 'pipelinec' ? 'PipelineC' : 'Pypeline'} hardware bit-width type`;
+          items.push(ci);
+        }
+      }
+
       // Add indexed project symbols + auto-instantiation snippets for modules/entities
       for (const s of index.getAllSymbols()) {
-        if (s.isVhdl !== isVhdl) continue;
+        const symKind = s.isPipelinec ? 'pipelinec' : s.isPypeline ? 'pypeline' : s.isVhdl ? 'vhdl' : 'sv';
+        if (symKind !== docKind) continue;
         const key = `${s.kind}:${s.name}`;
         if (seen.has(key)) continue;
         seen.add(key);
@@ -515,7 +662,7 @@ function registerHdlLanguageFeatures(context, index) {
         if (s.doc) ci.documentation = new vscode.MarkdownString(s.doc);
         items.push(ci);
 
-        if ((s.kind === 'module' || s.kind === 'entity') && s.ports && s.ports.length > 0) {
+        if ((docKind === 'sv' || docKind === 'vhdl') && (s.kind === 'module' || s.kind === 'entity') && s.ports && s.ports.length > 0) {
           const instItem = new vscode.CompletionItem(`${s.name} (instantiate)`, vscode.CompletionItemKind.Snippet);
           instItem.detail = `Instantiate ${s.name} with ${s.ports.length} ports`;
           instItem.insertText = new vscode.SnippetString(buildInstantiationSnippet(s));
@@ -525,19 +672,21 @@ function registerHdlLanguageFeatures(context, index) {
 
       return items;
     }
-  }, '.', ':', '`'));
+  }, '.', ':', '`', '#', '@'));
 
   // 10. Signature Help (tasks, functions, procedures)
   subs.push(vscode.languages.registerSignatureHelpProvider(HDL_SELECTOR, {
     provideSignatureHelp(doc, position) {
+      const docKind = getDocKind(doc);
+      if (!docKind) return null;
       const prefix = doc.lineAt(position.line).text.slice(0, position.character);
       const m = prefix.match(/([A-Za-z_][A-Za-z0-9_$]*)\s*\([^()]*$/);
       if (!m) return null;
       const fnName = m[1];
       const defs = index.findDefinitions(fnName, {
         currentFile: doc.uri.fsPath,
-        isVhdl: isVhdlFile(doc.uri.fsPath)
-      }).filter(d => d.kind === 'function' || d.kind === 'task' || d.kind === 'procedure');
+        isVhdl: docKind === 'vhdl'
+      }).filter(d => d.kind === 'function' || d.kind === 'task' || d.kind === 'procedure' || d.kind === 'module');
       if (!defs.length) return null;
 
       const help = new vscode.SignatureHelp();
@@ -549,9 +698,11 @@ function registerHdlLanguageFeatures(context, index) {
     }
   }, '(', ','));
 
-  // 11. Code Lenses above every module, entity, and interface
+  // 11. Code Lenses above every module, entity, interface, and PipelineC/Pypeline @MAIN unit
   subs.push(vscode.languages.registerCodeLensProvider(HDL_SELECTOR, {
     provideCodeLenses(doc) {
+      const docKind = getDocKind(doc);
+      if (!docKind) return [];
       const cfg = vscode.workspace.getConfiguration('rtlStudio');
       if (cfg.get('showCodeLenses', true) === false) return [];
       index.ensureProjectIndexed(doc.uri.fsPath);
@@ -560,7 +711,30 @@ function registerHdlLanguageFeatures(context, index) {
       for (const s of syms) {
         if (s.kind !== 'module' && s.kind !== 'entity' && s.kind !== 'interface') continue;
         const range = new vscode.Range(s.line, 0, s.line, 0);
-        if (s.kind === 'module' || s.kind === 'entity') {
+        if (s.isPipelinec || s.isPypeline) {
+          if (s.kind === 'module') {
+            lenses.push(new vscode.CodeLens(range, {
+              title: '$(play) Simulate',
+              command: 'rtlStudio.pipelinecSimulate',
+              arguments: [doc.uri, s.name]
+            }));
+            lenses.push(new vscode.CodeLens(range, {
+              title: '$(pulse) Sim + Waveform',
+              command: 'rtlStudio.pipelinecSimulateWaveform',
+              arguments: [doc.uri, s.name]
+            }));
+            lenses.push(new vscode.CodeLens(range, {
+              title: '$(tools) Compile HDL',
+              command: 'rtlStudio.pipelinecCompile',
+              arguments: [doc.uri, s.name]
+            }));
+            lenses.push(new vscode.CodeLens(range, {
+              title: '$(circuit-board) Open Schematic',
+              command: 'rtlStudio.pipelinecOpenSchematic',
+              arguments: [doc.uri, s.name]
+            }));
+          }
+        } else if (s.kind === 'module' || s.kind === 'entity') {
           lenses.push(new vscode.CodeLens(range, {
             title: '$(circuit-board) Open Schematic',
             command: 'rtlSchematic.openDiagram',
@@ -589,15 +763,22 @@ function registerHdlLanguageFeatures(context, index) {
   // 12. Structural Code Folding
   subs.push(vscode.languages.registerFoldingRangeProvider(HDL_SELECTOR, {
     provideFoldingRanges(doc) {
-      const isVhdl = isVhdlFile(doc.uri.fsPath);
+      const docKind = getDocKind(doc);
+      if (!docKind || docKind === 'pypeline') return [];
+      const isVhdl = docKind === 'vhdl';
+      const isPipelinec = docKind === 'pipelinec';
       const ranges = [];
       const stack = [];
-      const openRe = isVhdl
-        ? /^\s*(?:entity|architecture|package|process|function|procedure|if|case|for|while|generate)\b/i
-        : /\b(?:module|interface|package|class|function|task|begin|case|casex|casez|generate|fork|property|sequence|covergroup)\b/;
-      const closeRe = isVhdl
-        ? /^\s*end\b/i
-        : /\b(?:endmodule|endinterface|endpackage|endclass|endfunction|endtask|end|endcase|endgenerate|join|join_any|join_none|endproperty|endsequence|endgroup)\b/;
+      const openRe = isPipelinec
+        ? /\{/
+        : isVhdl
+          ? /^\s*(?:entity|architecture|package|process|function|procedure|if|case|for|while|generate)\b/i
+          : /\b(?:module|interface|package|class|function|task|begin|case|casex|casez|generate|fork|property|sequence|covergroup)\b/;
+      const closeRe = isPipelinec
+        ? /\}/
+        : isVhdl
+          ? /^\s*end\b/i
+          : /\b(?:endmodule|endinterface|endpackage|endclass|endfunction|endtask|end|endcase|endgenerate|join|join_any|join_none|endproperty|endsequence|endgroup)\b/;
 
       for (let i = 0; i < doc.lineCount; i++) {
         const text = doc.lineAt(i).text.replace(isVhdl ? /--.*$/ : /\/\/.*$/, '');

@@ -1,8 +1,8 @@
 # RTLStudio — HDL IDE w/ Interactive Block Diagrams
 
-**RTLStudio** brings hardware engineering intelligence and interactive RTL/testbench schematic visualization directly into Visual Studio Code for **SystemVerilog (IEEE 1800-2023)**, **Verilog (IEEE 1364-2005)**, and **VHDL (IEEE 1076-2019)**.
+**RTLStudio** brings hardware engineering intelligence and interactive RTL/testbench schematic visualization directly into Visual Studio Code for **SystemVerilog (IEEE 1800-2023)**, **Verilog (IEEE 1364-2005)**, **VHDL (IEEE 1076-2019)**, **PipelineC**, and **Pypeline**.
 
-> **Documentation:** See the full **[RTLStudio User Guide](USER_GUIDE.md)** for step-by-step installation, project & library setup, linting, schematic cross-probing, testbench execution, and waveform viewing.
+> **Documentation:** See the full **[RTLStudio User Guide](USER_GUIDE.md)** for step-by-step installation, project & library setup, linting, schematic cross-probing, PipelineC/Pypeline compilation & simulation, testbench execution, and waveform viewing.
 
 ---
 
@@ -196,13 +196,21 @@ exercise and is the one part you declare yourself — start from
 [test/rtl-studio.test.example.json](test/rtl-studio.test.example.json). Entries the user
 never set are left out rather than written back as empty strings.
 
+## PipelineC & Pypeline Support
+
+RTLStudio includes first-class support for **[PipelineC](https://github.com/JulianKemmerer/PipelineC)** (C-based HDL) and **Pypeline** (Python-based HDL):
+
+- **Syntax Highlighting & Language Intelligence:** Dedicated language modes (`pipelinec` for `.pc`/`.pch`/`.pipelinec`, `pypeline` for `.pyp`/`.pypeline`) plus automatic TextMate injection into `source.c`/`source.cpp` and `source.python`, with content-aware detection for `.c`/`.h`/`.py` hardware files (without interfering with ordinary C/Python files). Includes Go to Definition, Find References, Document/Workspace Symbols, Hover docs, Autocomplete (`uintN_t`, `intN_t`, `float_e_m_t`, pragmas, `@MAIN`, `Reg`/`Wire`/`Input`/`Output`), Call Hierarchy, and `#pragma MAIN` / `@MAIN` CodeLenses.
+- **Compile, Simulate & View Waveforms:** Compile to VHDL/Verilog (`--comb` or `autopipeline` mode), run Pypeline native Python simulation or `pipelinec`/`pypelinec --sim` (`verilator`, `ghdl`, `cxxrtl`, `cocotb`, `modelsim`), and auto-open generated `.fst`/`.vcd` waveforms in **VaporView**.
+- **Generated RTL Schematics & One-Click Install:** Run **Open Generated Schematic** to compile and visualize the generated top-level VHDL/Verilog directly in RTLStudio's interactive Schematic Viewer, and click **Install PipelineC / Pypeline** in **Tools & Configuration** to install automatically.
+
 ---
 
 ## Quick Start
 
-1. Open any SystemVerilog (`.sv`), Verilog (`.v`), or VHDL (`.vhd`) project in VS Code.
+1. Open any SystemVerilog (`.sv`), Verilog (`.v`), VHDL (`.vhd`), PipelineC (`.pc`/`.c`), or Pypeline (`.pyp`/`.py`) project in VS Code.
 2. Watch the bottom status bar (**RTLStudio**) — indexing completes asynchronously in the background so menus and navigation are available immediately.
-3. Click the **circuit-board icon** in the editor title bar (or click **Open Schematic** above any module) to launch the interactive block diagram, and click **Stats** in the toolbar to inspect Yosys/GHDL cell and gate counts.
+3. Click the **circuit-board icon** in the editor title bar (or click **Open Schematic** above any module or `#pragma MAIN`/`@MAIN` unit) to launch the interactive block diagram, and click **Stats** in the toolbar to inspect Yosys/GHDL cell and gate counts.
 4. Right-click any signal, block, or instantiation in your HDL editor and choose **RTLStudio: View in Block Diagram** to cross-probe directly into the diagram.
 5. Select an FSM state variable in any VHDL, Verilog, or SystemVerilog file and right-click → **RTLStudio: Show FSM Diagram** to inspect the state machine and its interactive State Transition Table.
 

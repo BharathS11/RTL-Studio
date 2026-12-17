@@ -236,6 +236,12 @@ RTLStudio extracts and visualizes Finite State Machines directly from **VHDL**, 
 - **cocotb Suites:** Run **RTLStudio: Run cocotb Test Suite** (`rtlStudio.runCocotbSuite`) when a cocotb `Makefile` exists in the active project root.
 - **Send Signal to Waveform (WCP):** Set `rtlStudio.wcpPort` to the TCP port exposed by Surfer or VaporView, place your cursor on any HDL signal, and run **RTLStudio: Send Signal to Waveform (WCP)** (`rtlStudio.sendSignalToWaveform`) to push matching hierarchical signal candidates directly to the waveform viewer.
 
+### PipelineC & Pypeline Workflow (`v0.11.0`)
+- **Installation:** Click **Install PipelineC / Pypeline** in **Tools & Configuration** (or run **RTLStudio: Install PipelineC / Pypeline**). RTLStudio clones `JulianKemmerer/PipelineC`, configures `rtlStudio.pipelinecPath`, and verifies it in **Verify Setup**.
+- **File Detection & Editing:** Dedicated extensions (`.pc`, `.pch`, `.pipelinec`, `.pyp`, `.pypeline`) activate automatically; standard `.c`/`.h`/`.py` files with PipelineC pragmas/headers or Pypeline imports/decorators (`@MAIN`, `Reg[...]`, `Wire[...]`) receive injected syntax highlighting, Go to Definition, Find References, Autocomplete, Hierarchy view entries, and `#pragma MAIN`/`@MAIN` CodeLenses while leaving ordinary C/Python files untouched.
+- **Compilation & Schematics:** Use **RTLStudio: PipelineC/Pypeline — Compile to VHDL/Verilog** (`rtlStudio.pipelinecCompile`) or **Open Generated Schematic** (`rtlStudio.pipelinecOpenSchematic`) to compile in `comb` (`--comb`) or `autopipeline` mode (`rtlStudio.pipelinecMode`) and open the generated top-level HDL in RTLStudio's Schematic Viewer.
+- **Simulation & Waveforms:** Run **Simulate** or **Simulate + Waveform** from CodeLenses, **Testbenches**, **Hierarchy**, **Tasks**, or the editor title bar. Choose `auto`, `native` (Pypeline Python sim), `verilator`, `ghdl`, `cxxrtl`, `cocotb`, or `modelsim` via `rtlStudio.pipelinecSimBackend`. Generated `.fst`/`.vcd` waveforms are recorded in **Testbenches - Output** and auto-opened in **VaporView** when `rtlStudio.pipelinecAutoOpenWaveform` is enabled.
+
 ---
 
 ## 8. Troubleshooting

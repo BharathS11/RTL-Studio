@@ -58,6 +58,16 @@ const {
   spawnManaged
 } = require('./verificationRunners');
 const {
+  detectPypelinecKind,
+  isPypelinecFile,
+  resolvePipelinecExecutable,
+  buildPipelinecEnv,
+  buildPipelinecCompileArgs,
+  buildPipelinecSimCommand,
+  findGeneratedHdlTop,
+  findPipelinecWaveforms
+} = require('./pipelinecSupport');
+const {
   ProjectsTreeProvider,
   FilesLibrariesTreeProvider,
   WatchersTreeProvider,
@@ -1063,10 +1073,15 @@ function activate(context) {
     : { dispose: () => {} };
 
   const onOpenSub = vscode.workspace.onDidOpenTextDocument((doc) => {
-    if (doc.uri.scheme === 'file' && isHdlFile(doc.uri.fsPath)) {
-      hdlIndex.indexFileText(doc.uri.fsPath, doc.getText());
-      hierarchyProvider.refresh();
-      diagManager.scheduleLint(doc, 400, { isOpenEvent: true });
+    if (doc.uri.scheme === 'file') {
+      const txt = doc.getText();
+      if (isHdlFile(doc.uri.fsPath, txt)) {
+        hdlIndex.indexFileText(doc.uri.fsPath, txt);
+        hierarchyProvider.refresh();
+        if (!isPypelinecFile(doc.uri.fsPath, txt)) {
+          diagManager.scheduleLint(doc, 400, { isOpenEvent: true });
+        }
+      }
     }
   });
   // Capture every user settings change into the settings file (single source of truth).
@@ -1093,34 +1108,44 @@ function activate(context) {
   const onChangeSub = vscode.workspace.onDidChangeTextDocument((e) => {
     const doc = e.document;
     if (!e.contentChanges || e.contentChanges.length === 0) return;
-    if (doc.uri.scheme === 'file' && isHdlFile(doc.uri.fsPath)) {
-      const key = path.resolve(doc.uri.fsPath);
-      if (changeIndexTimers.has(key)) clearTimeout(changeIndexTimers.get(key));
-      const timer = setTimeout(() => {
-        changeIndexTimers.delete(key);
-        hdlIndex.indexFileText(doc.uri.fsPath, doc.getText());
-      }, 180);
-      changeIndexTimers.set(key, timer);
-      diagManager.scheduleLint(doc, 450, { isChangeEvent: true });
+    if (doc.uri.scheme === 'file') {
+      const txt = doc.getText();
+      if (isHdlFile(doc.uri.fsPath, txt)) {
+        const key = path.resolve(doc.uri.fsPath);
+        if (changeIndexTimers.has(key)) clearTimeout(changeIndexTimers.get(key));
+        const timer = setTimeout(() => {
+          changeIndexTimers.delete(key);
+          hdlIndex.indexFileText(doc.uri.fsPath, doc.getText());
+        }, 180);
+        changeIndexTimers.set(key, timer);
+        if (!isPypelinecFile(doc.uri.fsPath, txt)) {
+          diagManager.scheduleLint(doc, 450, { isChangeEvent: true });
+        }
+      }
     }
   });
   const onSaveSub = vscode.workspace.onDidSaveTextDocument((doc) => {
-    if (doc.uri.scheme === 'file' && isHdlFile(doc.uri.fsPath)) {
-      const key = path.resolve(doc.uri.fsPath);
-      if (changeIndexTimers.has(key)) {
-        clearTimeout(changeIndexTimers.get(key));
-        changeIndexTimers.delete(key);
-      }
-      hdlIndex.indexFileText(doc.uri.fsPath, doc.getText());
-      hierarchyProvider.refresh();
-      diagManager.scheduleLint(doc, 250);
-      if (fsmPanel && fsmSession && path.resolve(doc.uri.fsPath) === path.resolve(fsmSession.filePath)) {
-        loadAndRenderFsm(context, fsmSession.filePath, doc.getText(), fsmSession.stateVar, fsmSession.language, fsmSession.rankdir)
-          .catch(() => {});
+    if (doc.uri.scheme === 'file') {
+      const txt = doc.getText();
+      if (isHdlFile(doc.uri.fsPath, txt)) {
+        const key = path.resolve(doc.uri.fsPath);
+        if (changeIndexTimers.has(key)) {
+          clearTimeout(changeIndexTimers.get(key));
+          changeIndexTimers.delete(key);
+        }
+        hdlIndex.indexFileText(doc.uri.fsPath, txt);
+        hierarchyProvider.refresh();
+        if (!isPypelinecFile(doc.uri.fsPath, txt)) {
+          diagManager.scheduleLint(doc, 250);
+        }
+        if (fsmPanel && fsmSession && path.resolve(doc.uri.fsPath) === path.resolve(fsmSession.filePath)) {
+          loadAndRenderFsm(context, fsmSession.filePath, txt, fsmSession.stateVar, fsmSession.language, fsmSession.rankdir)
+            .catch(() => {});
+        }
       }
     }
   });
-  const watcher = vscode.workspace.createFileSystemWatcher('**/*.{sv,svh,sva,svp,v,vh,vl,vhd,vhdl,vho,vht}');
+  const watcher = vscode.workspace.createFileSystemWatcher('**/*.{sv,svh,sva,svp,v,vh,vl,vhd,vhdl,vho,vht,pc,pch,pipelinec,pyp,pypeline,c,h,py}');
   watcher.onDidCreate((uri) => { hdlIndex.indexFileFromDisk(uri.fsPath); hierarchyProvider.refresh(); });
   watcher.onDidDelete((uri) => { hdlIndex.removeFile(uri.fsPath); hierarchyProvider.refresh(); });
 
@@ -1128,8 +1153,11 @@ function activate(context) {
     setStatusBusy('Indexing HDL workspace…');
     try {
       for (const doc of vscode.workspace.textDocuments) {
-        if (doc.uri.scheme === 'file' && isHdlFile(doc.uri.fsPath)) {
-          hdlIndex.indexFileText(doc.uri.fsPath, doc.getText());
+        if (doc.uri.scheme === 'file') {
+          const txt = doc.getText();
+          if (isHdlFile(doc.uri.fsPath, txt)) {
+            hdlIndex.indexFileText(doc.uri.fsPath, txt);
+          }
         }
       }
       for (const folder of vscode.workspace.workspaceFolders || []) {
@@ -1315,6 +1343,10 @@ function activate(context) {
 
   const openHierSchematicCmd = vscode.commands.registerCommand('rtlSchematic.openHierarchyItemSchematic', async (node) => {
     if (!node || !node.file) return;
+    if (isPypelinecFile(node.file)) {
+      await openPipelinecGeneratedSchematic(node.file, node.moduleType);
+      return;
+    }
     setStatusBusy(`Elaborating ${node.moduleType}…`);
     try {
       await loadAndRenderModule(context, node.file, node.moduleType, 'reset');
@@ -1329,11 +1361,15 @@ function activate(context) {
     const editor = vscode.window.activeTextEditor;
     const targetFile = (uri && uri.fsPath) || (editor && editor.document.uri.fsPath);
     if (!targetFile) {
-      vscode.window.showWarningMessage('Open a SystemVerilog/Verilog/VHDL file first.');
+      vscode.window.showWarningMessage('Open a SystemVerilog/Verilog/VHDL/PipelineC/Pypeline file first.');
       return;
     }
     if (editor && editor.viewColumn) {
       sourceViewColumn = editor.viewColumn;
+    }
+    if (isPypelinecFile(targetFile)) {
+      await openPipelinecGeneratedSchematic(targetFile, null);
+      return;
     }
     setStatusBusy(`Elaborating ${path.basename(targetFile)}…`);
     try {
@@ -1388,8 +1424,209 @@ function activate(context) {
     }
   });
 
+  // ---------------------------------------------------------------------------
+  // PipelineC & Pypeline Compile / Simulate / Schematic Flow
+  // ---------------------------------------------------------------------------
+  const resolvePipelinecTarget = (arg) => {
+    if (arg && typeof arg === 'object') {
+      if (arg.file) return { filePath: arg.file, topModule: arg.moduleType || '' };
+      if (arg.fsPath) return { filePath: arg.fsPath, topModule: '' };
+    }
+    if (typeof arg === 'string' && fs.existsSync(arg)) {
+      return { filePath: arg, topModule: '' };
+    }
+    const editor = vscode.window.activeTextEditor;
+    if (editor && editor.document && editor.document.uri.scheme === 'file') {
+      return { filePath: editor.document.uri.fsPath, topModule: '' };
+    }
+    return { filePath: '', topModule: '' };
+  };
+
+  const runPipelinecExec = (bin, cliArgs, cwd, env, timeoutMs = 180000) => new Promise((resolve) => {
+    execFile(bin, cliArgs, { cwd, timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024, env }, (err, stdout, stderr) => {
+      const text = ((stdout || '') + '\n' + (stderr || '')).trim();
+      resolve({ err, text });
+    });
+  });
+
+  const compilePipelinecDesign = async (filePath, { topModule = '', mode = '' } = {}) => {
+    const cfg = vscode.workspace.getConfiguration('rtlStudio');
+    const toolchain = getToolchain();
+    const pcExec = resolvePipelinecExecutable(cfg.get('pipelinecPath', '') || '');
+    if (!pcExec.found) {
+      const choice = await vscode.window.showWarningMessage(
+        'PipelineC / Pypeline compiler not found. Install it now or configure rtlStudio.pipelinecPath.',
+        'Install PipelineC / Pypeline',
+        'Open Settings'
+      );
+      if (choice === 'Install PipelineC / Pypeline') {
+        await vscode.commands.executeCommand('rtlStudio.installPipelinec');
+      } else if (choice === 'Open Settings') {
+        await vscode.commands.executeCommand('workbench.action.openSettings', 'rtlStudio.pipelinecPath');
+      }
+      return { ok: false, outDir: '', generatedTop: null, log: 'PipelineC compiler not found.' };
+    }
+    const effectiveMode = mode || cfg.get('pipelinecMode', 'comb') || 'comb';
+    const toolArgs = getToolArgs(projectManager);
+    const simDir = projectManager.getSimulationDir(filePath) || primaryRoot || path.dirname(filePath);
+    const outDir = path.join(simDir, 'pipelinec_output');
+    fs.mkdirSync(outDir, { recursive: true });
+    const env = buildPipelinecEnv(getToolEnv(toolchain), { repoRoot: pcExec.repoRoot, yosysPath: toolchain.yosysPath });
+    const cliArgs = buildPipelinecCompileArgs({
+      filePath,
+      outDir,
+      topModule,
+      mode: effectiveMode,
+      extraCompileArgs: getCompileArgs(toolArgs, 'pipelinec')
+    });
+    setStatusBusy(`Compiling ${path.basename(filePath)} with PipelineC (${effectiveMode})…`);
+    logger.cmd(pcExec.bin, cliArgs, simDir);
+    const res = await runPipelinecExec(pcExec.bin, cliArgs, simDir, env);
+    if (res.text) logger.raw(res.text);
+    const generatedTop = findGeneratedHdlTop(outDir, topModule || 'top');
+    const ok = !res.err;
+    if (ok) {
+      logger.info(`PipelineC compile succeeded → ${outDir}${generatedTop ? ` (top: ${path.basename(generatedTop.file)})` : ''}`);
+    } else {
+      logger.warn(`PipelineC compile failed for ${path.basename(filePath)}`);
+    }
+    return { ok, outDir, generatedTop, log: res.text || (ok ? 'Compile succeeded.' : 'Compile failed.') };
+  };
+
+  const simulatePipelinecDesign = async (filePath, { topModule = '', generateWaveform = false } = {}) => {
+    const kind = detectPypelinecKind(filePath) || 'pipelinec';
+    const tbName = topModule || path.basename(filePath, path.extname(filePath));
+    setStatusBusy(generateWaveform ? `Simulating ${tbName} (${kind}, waveform)…` : `Simulating ${tbName} (${kind})…`);
+    const t0 = Date.now();
+    try {
+      const cfg = vscode.workspace.getConfiguration('rtlStudio');
+      const toolchain = getToolchain();
+      const pcExec = resolvePipelinecExecutable(cfg.get('pipelinecPath', '') || '');
+      const mode = cfg.get('pipelinecMode', 'comb') || 'comb';
+      const simBackend = cfg.get('pipelinecSimBackend', 'auto') || 'auto';
+      const toolArgs = getToolArgs(projectManager);
+      const runCwd = projectManager.getSimulationDir(filePath) || primaryRoot || path.dirname(filePath);
+      const outDir = path.join(runCwd, 'pipelinec_output');
+      fs.mkdirSync(runCwd, { recursive: true });
+      fs.mkdirSync(outDir, { recursive: true });
+      if (generateWaveform) {
+        const archivedWave = projectManager.archivePreviousWaveform(runCwd);
+        if (archivedWave) logger.info(`Archived previous waveform as ${archivedWave.name}`);
+      }
+      const simStartMs = Date.now();
+      const simSpec = buildPipelinecSimCommand({
+        filePath,
+        kind,
+        outDir,
+        topModule,
+        mode,
+        simBackend,
+        generateWaveform,
+        extraCompileArgs: getCompileArgs(toolArgs, 'pipelinec'),
+        extraSimArgs: getSimArgs(toolArgs, 'pipelinec')
+      });
+      let bin = '';
+      if (simSpec.runner === 'python') {
+        bin = resolvePythonBinary(cfg.get('pythonPath', '') || '');
+      } else {
+        if (!pcExec.found) {
+          const choice = await vscode.window.showWarningMessage(
+            'PipelineC / Pypeline compiler not found. Install it now or configure rtlStudio.pipelinecPath.',
+            'Install PipelineC / Pypeline',
+            'Open Settings'
+          );
+          if (choice === 'Install PipelineC / Pypeline') {
+            await vscode.commands.executeCommand('rtlStudio.installPipelinec');
+          } else if (choice === 'Open Settings') {
+            await vscode.commands.executeCommand('workbench.action.openSettings', 'rtlStudio.pipelinecPath');
+          }
+          return;
+        }
+        bin = pcExec.bin;
+      }
+      const env = buildPipelinecEnv(getToolEnv(toolchain), { repoRoot: pcExec.repoRoot, yosysPath: toolchain.yosysPath });
+      logger.cmd(bin, simSpec.args, runCwd);
+      const runRes = await runPipelinecExec(bin, simSpec.args, runCwd, env);
+      const log = runRes.text || (runRes.err ? String(runRes.err.message || runRes.err) : 'Simulation completed cleanly.');
+      const errors = (log.match(/\berror:/gi) || []).length;
+      const warnings = (log.match(/\bwarning:/gi) || []).length;
+      const passed = !runRes.err && errors === 0;
+      const durationMs = Date.now() - t0;
+
+      let newestWave = null;
+      if (generateWaveform) {
+        const waves = findPipelinecWaveforms([runCwd, outDir, path.dirname(filePath)], simStartMs);
+        for (const w of waves) {
+          const dest = path.join(runCwd, w.name);
+          if (path.resolve(w.absPath) !== path.resolve(dest)) {
+            try { fs.copyFileSync(w.absPath, dest); } catch (_) {}
+          }
+        }
+        const recorded = projectManager.recordSimulationWaveforms(runCwd, simStartMs);
+        newestWave = (recorded && recorded[0] && recorded[0].absPath) || (waves[0] && waves[0].absPath) || null;
+      }
+
+      projectManager.recordTestbenchResult({ name: tbName, file: filePath, durationMs, passed, errors, warnings, log });
+      logger.info(`PipelineC/Pypeline simulation ${tbName} (${simSpec.backend}): ${passed ? 'PASS' : 'FAIL'} in ${durationMs}ms`);
+      logger.raw(log);
+
+      if (passed) {
+        if (generateWaveform && newestWave && cfg.get('pipelinecAutoOpenWaveform', true)) {
+          await vscode.commands.executeCommand('rtlStudio.viewWaveform', newestWave);
+        }
+        vscode.window.showInformationMessage(
+          `${tbName}: ${simSpec.backend} simulation passed (${durationMs}ms)${newestWave ? ` · waveform: ${path.basename(newestWave)}` : ''}`
+        );
+      } else {
+        const choice = await vscode.window.showErrorMessage(
+          `${tbName}: ${simSpec.backend} simulation failed (${errors} error(s)).`,
+          'Show Output'
+        );
+        if (choice === 'Show Output') logger.show(true);
+      }
+    } finally {
+      setStatusReady(hdlIndex);
+    }
+  };
+
+  const openPipelinecGeneratedSchematic = async (filePath, topModule = '') => {
+    setStatusBusy(`Generating schematic for ${path.basename(filePath)}…`);
+    try {
+      const simDir = projectManager.getSimulationDir(filePath) || primaryRoot || path.dirname(filePath);
+      const outDir = path.join(simDir, 'pipelinec_output');
+      let gen = findGeneratedHdlTop(outDir, topModule || 'top');
+      if (!gen) {
+        const compiled = await compilePipelinecDesign(filePath, { topModule });
+        if (!compiled.ok) {
+          const choice = await vscode.window.showErrorMessage(
+            `PipelineC compile failed for ${path.basename(filePath)} — cannot generate schematic.`,
+            'Show Output'
+          );
+          if (choice === 'Show Output') logger.show(true);
+          return;
+        }
+        gen = compiled.generatedTop;
+      }
+      if (!gen || !gen.file) {
+        vscode.window.showWarningMessage(
+          `PipelineC compiled ${path.basename(filePath)}, but no generated top-level VHDL/Verilog file was found in ${outDir}.`
+        );
+        return;
+      }
+      await loadAndRenderModule(context, gen.file, gen.topModule, 'reset');
+    } catch (err) {
+      vscode.window.showErrorMessage(err.message);
+    } finally {
+      setStatusReady(hdlIndex);
+    }
+  };
+
   const executeTestbench = async (node, { generateWaveform = false } = {}) => {
     if (!node || !node.file) return;
+    if (node.isPipelinec || node.isPypeline || isPypelinecFile(node.file)) {
+      await simulatePipelinecDesign(node.file, { topModule: node.moduleType || '', generateWaveform });
+      return;
+    }
     const tbName = node.moduleType || path.basename(node.file);
     setStatusBusy(generateWaveform ? `Simulating ${tbName} (waveform)…` : `Running testbench ${tbName}…`);
     const t0 = Date.now();
@@ -1851,7 +2088,9 @@ function activate(context) {
       if (!libName) return;
       const picked = await vscode.window.showOpenDialog({
         canSelectFiles: true, canSelectFolders: false, canSelectMany: true,
-        filters: { 'HDL Files': ['sv', 'svh', 'v', 'vh', 'vhd', 'vhdl'] },
+        filters: {
+          'HDL / PipelineC / Pypeline Files': ['sv', 'svh', 'v', 'vh', 'vhd', 'vhdl', 'pc', 'pch', 'pipelinec', 'c', 'h', 'pyp', 'pypeline', 'py']
+        },
         openLabel: `Add to ${libName}`
       });
       if (!picked || !picked.length) return;
@@ -1984,6 +2223,10 @@ function activate(context) {
         slangPath: cfg.get('slangPath'),
         ghdlPath: cfg.get('ghdlPath'),
         dotPath: cfg.get('dotPath'),
+        pipelinecPath: cfg.get('pipelinecPath'),
+        pipelinecMode: cfg.get('pipelinecMode'),
+        pipelinecSimBackend: cfg.get('pipelinecSimBackend'),
+        pipelinecAutoOpenWaveform: cfg.get('pipelinecAutoOpenWaveform'),
         enableLinting: cfg.get('enableLinting'),
         lintOnOpen: cfg.get('lintOnOpen'),
         showCodeLenses: cfg.get('showCodeLenses'),
@@ -2053,6 +2296,69 @@ function activate(context) {
           configProvider.refresh();
         }
       });
+    }),
+    vscode.commands.registerCommand('rtlStudio.installPipelinec', async () => {
+      await runStandaloneToolInstaller(context, 'pipelinec', {
+        logger,
+        onConfigured: async () => {
+          captureSettingsIntoFile(projectManager);
+          configProvider.refresh();
+        }
+      });
+    }),
+    vscode.commands.registerCommand('rtlStudio.pipelinecCompile', async (arg) => {
+      const { filePath, topModule } = resolvePipelinecTarget(arg);
+      if (!filePath || !isPypelinecFile(filePath)) {
+        vscode.window.showWarningMessage('Open or select a PipelineC (.c/.pc) or Pypeline (.py/.pyp) file first.');
+        return;
+      }
+      try {
+        const res = await compilePipelinecDesign(filePath, { topModule });
+        if (res.ok) {
+          const choice = await vscode.window.showInformationMessage(
+            `Compiled ${path.basename(filePath)} → ${res.outDir}`,
+            'Open Generated Schematic',
+            'Show Output'
+          );
+          if (choice === 'Open Generated Schematic') {
+            await openPipelinecGeneratedSchematic(filePath, topModule);
+          } else if (choice === 'Show Output') {
+            logger.show(true);
+          }
+        } else {
+          const choice = await vscode.window.showErrorMessage(
+            `PipelineC compile failed for ${path.basename(filePath)}.`,
+            'Show Output'
+          );
+          if (choice === 'Show Output') logger.show(true);
+        }
+      } finally {
+        setStatusReady(hdlIndex);
+      }
+    }),
+    vscode.commands.registerCommand('rtlStudio.pipelinecSimulate', async (arg) => {
+      const { filePath, topModule } = resolvePipelinecTarget(arg);
+      if (!filePath || !isPypelinecFile(filePath)) {
+        vscode.window.showWarningMessage('Open or select a PipelineC (.c/.pc) or Pypeline (.py/.pyp) file first.');
+        return;
+      }
+      await simulatePipelinecDesign(filePath, { topModule, generateWaveform: false });
+    }),
+    vscode.commands.registerCommand('rtlStudio.pipelinecSimulateWaveform', async (arg) => {
+      const { filePath, topModule } = resolvePipelinecTarget(arg);
+      if (!filePath || !isPypelinecFile(filePath)) {
+        vscode.window.showWarningMessage('Open or select a PipelineC (.c/.pc) or Pypeline (.py/.pyp) file first.');
+        return;
+      }
+      await simulatePipelinecDesign(filePath, { topModule, generateWaveform: true });
+    }),
+    vscode.commands.registerCommand('rtlStudio.pipelinecOpenSchematic', async (arg) => {
+      const { filePath, topModule } = resolvePipelinecTarget(arg);
+      if (!filePath || !isPypelinecFile(filePath)) {
+        vscode.window.showWarningMessage('Open or select a PipelineC (.c/.pc) or Pypeline (.py/.pyp) file first.');
+        return;
+      }
+      await openPipelinecGeneratedSchematic(filePath, topModule);
     }),
     vscode.commands.registerCommand('rtlStudio.checkForUpdates', async () => {
       await checkForUpdates(context, { logger, force: true });
@@ -2265,7 +2571,7 @@ function activate(context) {
 
   // --- v0.10.0 Track 2: Built-In Read-Only MCP Server (127.0.0.1) ---
   const buildMcpRouter = () => new McpRouter({
-    serverVersion: '0.10.3',
+    serverVersion: '0.11.0',
     workspaceRoots: [primaryRoot, ...projectManager.getResolvedSourceFolders().map(sf => sf.absPath)].filter(Boolean),
     handlers: {
       rtl_list_projects: async () => ({
