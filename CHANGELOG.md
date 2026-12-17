@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.10.0 — External HDL LSP & Verible, Built-In MCP Server, and VUnit/cocotb/WCP Verification
+- **External HDL LSP & Verible Formatting/Linting (`src/lspClient.js`, `src/hdlLspManager.js`, `src/veribleTools.js`):**
+  - Added zero-dependency LSP 3.17 stdio client (`LspClient`) and `HdlLspManager` for optional `slang-server` (SV/Verilog) and `vhdl_ls` (VHDL) with separate `DiagnosticCollection` ownership, auto-generated `.slang/server.json` & `vhdl_ls.toml` configs (never overwriting user files), and automatic shutdown on `deactivate()`.
+  - Added `verible-verilog-format` document formatting provider (`rtlStudio.formatDocument`) and `verible-verilog-lint` style linting command (`rtlStudio.veribleLint`).
+- **Built-In Read-Only MCP Server & Waveform Metadata (`src/mcpServer.js`, `src/waveformMetadata.js`, `scripts/mcp-stdio-launcher.js`):**
+  - Added localhost-only (`127.0.0.1`) Streamable HTTP MCP server (`McpHttpServer` + `McpRouter`) with 11 read-only tools (`rtl_list_projects`, `rtl_get_hierarchy`, `rtl_find_definition`, `rtl_find_references`, `rtl_list_symbols`, `rtl_lint_project`, `rtl_get_diagnostics`, `rtl_get_schematic_summary`, `rtl_get_fsm_summary`, `rtl_list_waveforms`, `rtl_query_waveform_metadata`), Host/Origin checks, optional Bearer token auth, and zero-Python `.vcd`/`.fst` metadata inspection.
+  - Added `rtlStudio.toggleMcpServer`, `rtlStudio.copyMcpConfig`, and `rtlStudio.mcp.*` settings (disabled by default).
+- **VUnit, cocotb & WCP Waveform Integration (`src/verificationRunners.js`, `src/wcpClient.js`):**
+  - Added VUnit (`run.py`) and cocotb (`Makefile`) suite runners (`rtlStudio.runVunitSuite`, `rtlStudio.runCocotbSuite`) with JUnit/xUnit XML parsing and process-tree cleanup.
+  - Added Waveform Control Protocol (WCP) TCP client (`WcpClient`) and `rtlStudio.sendSignalToWaveform` command to send hierarchical signal candidates directly to Surfer/VaporView.
+- **Settings:** Added `rtlStudio.enableExternalLsp`, `rtlStudio.slangServerPath`, `rtlStudio.vhdlLsPath`, `rtlStudio.veribleFormatPath`, `rtlStudio.veribleLintPath`, `rtlStudio.mcp.enabled`, `rtlStudio.mcp.port`, `rtlStudio.mcp.requireAuth`, `rtlStudio.pythonPath`, and `rtlStudio.wcpPort` (all scoped to Global Settings).
+- **Tests:** Added `test/lspAndVerible.test.js`, `test/mcpServer.test.js`, and `test/verificationAndWcp.test.js`.
+
 ## 0.9.6 — Re-index HDL Workspace Clears & Rebuilds Schematic Cache
 - **Clear & Rebuild Schematic Cache on Re-index (`src/extension.js`):** Selecting **Tasks → Re-index HDL Workspace** (`rtlSchematic.refreshHierarchy`) now clears both the in-memory `graphCache` and persistent disk `artifactCache`, invalidates lint caches, re-indexes the HDL workspace, and rebuilds the schematic cache for the active project's top-level modules (and refreshes any currently open schematic panel).
 

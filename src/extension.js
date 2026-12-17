@@ -42,6 +42,20 @@ const {
   formatSingleStandard
 } = require('./languageStandards');
 const { checkForUpdates } = require('./autoUpdater');
+const { HdlLspManager, ensureLspConfigs } = require('./hdlLspManager');
+const { formatWithVerible, lintWithVerible } = require('./veribleTools');
+const { McpRouter, McpHttpServer } = require('./mcpServer');
+const { WcpClient, buildWaveSignalCandidates } = require('./wcpClient');
+const {
+  resolvePythonBinary,
+  clearStaleXml,
+  buildVunitRunArgs,
+  parseVunitStdoutLine,
+  parseCocotbMakefile,
+  buildCocotbMakeArgs,
+  parseJunitXml,
+  spawnManaged
+} = require('./verificationRunners');
 const {
   ProjectsTreeProvider,
   FilesLibrariesTreeProvider,
@@ -970,6 +984,9 @@ function setStatusReady(hdlIndex) {
 
 let activeLogger = null;
 let activeProjectManager = null;
+let activeLspManager = null;
+let activeMcpServer = null;
+let activeWcpClient = null;
 
 function activate(context) {
   const hdlIndex = new HdlProjectIndex();
@@ -2030,7 +2047,455 @@ function activate(context) {
     })
   ];
 
+  // --- v0.10.0 Track 1: Optional External HDL LSP (slang-server / vhdl_ls) & Verible ---
+  const lspDiagnostics = vscode.languages && typeof vscode.languages.createDiagnosticCollection === 'function'
+    ? vscode.languages.createDiagnosticCollection('rtl-studio-lsp')
+    : { set: () => {}, delete: () => {}, clear: () => {}, dispose: () => {} };
+  const veribleDiagnostics = vscode.languages && typeof vscode.languages.createDiagnosticCollection === 'function'
+    ? vscode.languages.createDiagnosticCollection('rtl-studio-verible')
+    : { set: () => {}, delete: () => {}, clear: () => {}, dispose: () => {} };
+
+  const resolveOptionalBin = (configured, fallbackName) => {
+    if (configured && String(configured).trim()) {
+      const expanded = toolPaths.expandHome(String(configured).trim());
+      if (fs.existsSync(expanded)) return expanded;
+    }
+    return toolPaths.findOnPath(fallbackName) || '';
+  };
+
+  const toVscodeDiagnostics = (lspDiags, sourceLabel) => (lspDiags || []).map((d) => {
+    const startLine = Math.max(0, (d.range && d.range.start && d.range.start.line) || 0);
+    const startChar = Math.max(0, (d.range && d.range.start && d.range.start.character) || 0);
+    const endLine = Math.max(startLine, (d.range && d.range.end && d.range.end.line) || startLine);
+    const endChar = Math.max(0, (d.range && d.range.end && d.range.end.character) || (startChar + 1));
+    const sev = d.severity === 1
+      ? vscode.DiagnosticSeverity.Error
+      : d.severity === 2
+        ? vscode.DiagnosticSeverity.Warning
+        : d.severity === 3
+          ? vscode.DiagnosticSeverity.Information
+          : vscode.DiagnosticSeverity.Hint;
+    const diag = new vscode.Diagnostic(new vscode.Range(startLine, startChar, endLine, endChar), d.message || '', sev);
+    diag.source = sourceLabel;
+    if (d.code !== undefined) diag.code = String(d.code);
+    return diag;
+  });
+
+  const lspManager = new HdlLspManager({
+    logger,
+    onDiagnostics: (key, uriStr, diags) => {
+      try {
+        const uri = vscode.Uri.parse(uriStr);
+        const label = key === 'vhdl' ? 'vhdl_ls' : 'slang-server';
+        lspDiagnostics.set(uri, toVscodeDiagnostics(diags, label));
+      } catch (_) {}
+    },
+    onOwnershipChange: (key, isReady, serverName) => {
+      if (logger) {
+        logger.info(`External LSP ${serverName} (${key}) is now ${isReady ? 'ready' : 'inactive'}.`);
+      }
+    }
+  });
+  activeLspManager = lspManager;
+
+  const startExternalLspsIfEnabled = async () => {
+    const cfg = vscode.workspace.getConfiguration('rtlStudio');
+    if (!cfg.get('enableExternalLsp', true) || !primaryRoot) return;
+    const svFiles = projectManager.getProjectSourceFiles().filter(f => !isVhdlFile(f));
+    const vhdlFiles = projectManager.getProjectSourceFiles().filter(f => isVhdlFile(f));
+    const stds = projectManager.getLanguageStandards();
+    ensureLspConfigs({
+      projectRoot: primaryRoot,
+      svFiles,
+      vhdlLibraries: vhdlFiles.length ? [{ name: 'work', files: vhdlFiles }] : [],
+      vhdlStandard: stds.vhdl || '08',
+      topModule: projectManager.getTopModule()
+    });
+    const rootUri = vscode.Uri.file(primaryRoot).toString();
+    const slangServerBin = resolveOptionalBin(cfg.get('slangServerPath', ''), 'slang-server');
+    if (slangServerBin && svFiles.length > 0) {
+      await lspManager.startServer('sv', {
+        command: slangServerBin,
+        cwd: primaryRoot,
+        rootUri,
+        env: getToolEnv()
+      }).catch((err) => logger.warn(`slang-server did not start: ${err.message}`));
+    }
+    const vhdlLsBin = resolveOptionalBin(cfg.get('vhdlLsPath', ''), 'vhdl_ls');
+    if (vhdlLsBin && vhdlFiles.length > 0) {
+      await lspManager.startServer('vhdl', {
+        command: vhdlLsBin,
+        cwd: primaryRoot,
+        rootUri,
+        env: getToolEnv()
+      }).catch((err) => logger.warn(`vhdl_ls did not start: ${err.message}`));
+    }
+  };
+
+  const formatDocWithVerible = async (doc, range) => {
+    const cfg = vscode.workspace.getConfiguration('rtlStudio');
+    const bin = resolveOptionalBin(cfg.get('veribleFormatPath', ''), 'verible-verilog-format');
+    if (!bin) return [];
+    const opts = { stdinName: doc.uri.fsPath, cwd: path.dirname(doc.uri.fsPath), env: getToolEnv() };
+    if (range) {
+      opts.startLine = range.start.line + 1;
+      opts.endLine = range.end.line + 1;
+    }
+    const formatted = await formatWithVerible(bin, doc.getText(), opts);
+    if (formatted === doc.getText()) return [];
+    const fullRange = new vscode.Range(
+      0, 0,
+      doc.lineCount - 1,
+      doc.lineAt(doc.lineCount - 1).text.length
+    );
+    return [vscode.TextEdit.replace(fullRange, formatted)];
+  };
+
+  const veribleFmtProvider = vscode.languages && typeof vscode.languages.registerDocumentFormattingEditProvider === 'function'
+    ? vscode.languages.registerDocumentFormattingEditProvider(['systemverilog', 'verilog'], {
+        provideDocumentFormattingEdits: (doc) => formatDocWithVerible(doc, null).catch((err) => {
+          logger.warn(`verible-verilog-format failed: ${err.message}`);
+          return [];
+        })
+      })
+    : { dispose: () => {} };
+
+  const formatCmd = vscode.commands.registerCommand('rtlStudio.formatDocument', async () => {
+    const editor = vscode.window.activeTextEditor;
+    if (!editor || (editor.document.languageId !== 'systemverilog' && editor.document.languageId !== 'verilog')) {
+      vscode.window.showInformationMessage('Open a SystemVerilog or Verilog file to format with Verible.');
+      return;
+    }
+    const cfg = vscode.workspace.getConfiguration('rtlStudio');
+    const bin = resolveOptionalBin(cfg.get('veribleFormatPath', ''), 'verible-verilog-format');
+    if (!bin) {
+      vscode.window.showWarningMessage('verible-verilog-format not found. Set rtlStudio.veribleFormatPath or add it to PATH.');
+      return;
+    }
+    try {
+      const sel = editor.selection && !editor.selection.isEmpty ? editor.selection : null;
+      const edits = await formatDocWithVerible(editor.document, sel);
+      if (edits.length > 0 && typeof editor.edit === 'function') {
+        await editor.edit((eb) => {
+          for (const e of edits) eb.replace(e.range, e.newText);
+        });
+      }
+      logger.info(`Formatted ${path.basename(editor.document.uri.fsPath)} with verible-verilog-format.`);
+    } catch (err) {
+      vscode.window.showErrorMessage(`Verible format failed: ${err.message}`);
+    }
+  });
+
+  const veribleLintCmd = vscode.commands.registerCommand('rtlStudio.veribleLint', async () => {
+    const editor = vscode.window.activeTextEditor;
+    if (!editor || (editor.document.languageId !== 'systemverilog' && editor.document.languageId !== 'verilog')) {
+      vscode.window.showInformationMessage('Open a SystemVerilog or Verilog file to lint with Verible.');
+      return;
+    }
+    const cfg = vscode.workspace.getConfiguration('rtlStudio');
+    const bin = resolveOptionalBin(cfg.get('veribleLintPath', ''), 'verible-verilog-lint');
+    if (!bin) {
+      vscode.window.showWarningMessage('verible-verilog-lint not found. Set rtlStudio.veribleLintPath or add it to PATH.');
+      return;
+    }
+    const filePath = editor.document.uri.fsPath;
+    try {
+      const { diagnostics } = await lintWithVerible(bin, [filePath], { cwd: path.dirname(filePath), env: getToolEnv() });
+      const vsDiags = diagnostics.map((d) => {
+        const sev = d.severity === 'error' ? vscode.DiagnosticSeverity.Error : vscode.DiagnosticSeverity.Warning;
+        const msg = d.rule ? `${d.message} [${d.rule}]` : d.message;
+        const diag = new vscode.Diagnostic(new vscode.Range(d.line, d.col, d.line, d.col + 1), msg, sev);
+        diag.source = 'verible-verilog-lint';
+        if (d.rule) diag.code = d.rule;
+        return diag;
+      });
+      veribleDiagnostics.set(editor.document.uri, vsDiags);
+      logger.info(`Verible lint finished for ${path.basename(filePath)}: ${vsDiags.length} issue(s).`);
+      vscode.window.showInformationMessage(`Verible lint: ${vsDiags.length} issue(s) in ${path.basename(filePath)}.`);
+    } catch (err) {
+      vscode.window.showErrorMessage(`Verible lint failed: ${err.message}`);
+    }
+  });
+
+  // --- v0.10.0 Track 2: Built-In Read-Only MCP Server (127.0.0.1) ---
+  const buildMcpRouter = () => new McpRouter({
+    serverVersion: '0.10.0',
+    workspaceRoots: [primaryRoot, ...projectManager.getResolvedSourceFolders().map(sf => sf.absPath)].filter(Boolean),
+    handlers: {
+      rtl_list_projects: async () => ({
+        activeProject: projectManager.activeProjectName,
+        projects: projectManager.projects.map(p => ({
+          name: p.name,
+          topModule: p.topModule || '',
+          sourceFolders: p.sourceFolders || [],
+          libraryCount: (p.libraries || []).length
+        })),
+        indexedFiles: hdlIndex.fileData.size
+      }),
+      rtl_get_hierarchy: async (args = {}) => {
+        const units = hierarchyProvider.getSearchableUnits();
+        return {
+          topModule: args.topModule || projectManager.getTopModule() || '',
+          units: units.slice(0, 200)
+        };
+      },
+      rtl_find_definition: async (args = {}) => {
+        const sym = String(args.symbol || '').trim();
+        const matches = hdlIndex.getAllSymbols().filter(s => s.name === sym);
+        return { symbol: sym, matches: matches.slice(0, 50) };
+      },
+      rtl_find_references: async (args = {}) => {
+        const sym = String(args.symbol || '').trim();
+        const refs = typeof hdlIndex.findReferences === 'function' ? hdlIndex.findReferences(sym) : [];
+        return { symbol: sym, references: refs.slice(0, args.limit || 50) };
+      },
+      rtl_list_symbols: async (args = {}) => {
+        let syms = hdlIndex.getAllSymbols();
+        if (args.file) {
+          const target = path.resolve(args.file);
+          syms = syms.filter(s => s.file && path.resolve(s.file) === target);
+        }
+        if (args.kind && args.kind !== 'all') {
+          syms = syms.filter(s => s.kind === args.kind);
+        }
+        return { count: syms.length, symbols: syms.slice(0, 200) };
+      },
+      rtl_lint_project: async () => {
+        if (vscode.window.activeTextEditor) {
+          diagManager.scheduleLint(vscode.window.activeTextEditor.document, 10, { force: true });
+        }
+        return { triggered: true };
+      },
+      rtl_get_diagnostics: async (args = {}) => {
+        const out = [];
+        const col = diagManager.collection;
+        if (col && typeof col.forEach === 'function') {
+          col.forEach((uri, list) => {
+            if (args.file && path.resolve(uri.fsPath) !== path.resolve(args.file)) return;
+            for (const d of list || []) {
+              const sev = d.severity === vscode.DiagnosticSeverity.Error ? 'error' : 'warning';
+              if (args.severity && args.severity !== 'all' && args.severity !== sev) continue;
+              out.push({
+                file: uri.fsPath,
+                line: (d.range && d.range.start ? d.range.start.line : 0) + 1,
+                severity: sev,
+                message: d.message,
+                source: d.source || ''
+              });
+            }
+          });
+        }
+        return { count: out.length, diagnostics: out.slice(0, args.limit || 100) };
+      },
+      rtl_get_schematic_summary: async (args = {}) => {
+        const target = args.moduleName;
+        if (currentGraph && (!target || currentGraph.moduleName === target)) {
+          return {
+            moduleName: currentGraph.moduleName,
+            portCount: (currentGraph.topPorts || []).length,
+            blockCount: (currentGraph.blocks || []).length,
+            netCount: (currentGraph.nets || []).length,
+            ports: (currentGraph.topPorts || []).slice(0, args.maxItems || 100),
+            blocks: (currentGraph.blocks || []).slice(0, args.maxItems || 100).map(b => ({ id: b.id, name: b.displayName || b.name, type: b.type, isSubmodule: Boolean(b.isSubmodule) }))
+          };
+        }
+        return { moduleName: target, cached: false, message: 'Open the schematic for this module first to inspect its summary.' };
+      },
+      rtl_get_fsm_summary: async (args = {}) => {
+        const filePath = args.file || (vscode.window.activeTextEditor ? vscode.window.activeTextEditor.document.uri.fsPath : '');
+        if (!filePath || !fs.existsSync(filePath)) return { states: [], transitions: [], message: 'No HDL file specified.' };
+        const text = fs.readFileSync(filePath, 'utf8');
+        const fsm = extractFsm({ text, filePath, stateVar: args.fsmName || '' });
+        return { moduleName: fsm.moduleName, stateVar: fsm.stateVar, states: fsm.states, transitions: fsm.transitions };
+      },
+      rtl_list_waveforms: async () => ({
+        waveforms: projectManager.findWaveformFiles()
+      })
+    }
+  });
+
+  const startMcpServer = async () => {
+    if (activeMcpServer) return activeMcpServer.getInfo();
+    const cfg = vscode.workspace.getConfiguration('rtlStudio');
+    const server = new McpHttpServer({
+      router: buildMcpRouter(),
+      port: cfg.get('mcp.port', 0) || 0,
+      requireAuth: Boolean(cfg.get('mcp.requireAuth', true)),
+      workspaceRoot: primaryRoot
+    });
+    const info = await server.start();
+    activeMcpServer = server;
+    logger.info(`MCP server listening at ${info.url} (auth: ${info.authRequired ? 'Bearer' : 'disabled'})`);
+    return info;
+  };
+
+  const stopMcpServer = async () => {
+    if (!activeMcpServer) return;
+    await activeMcpServer.stop();
+    activeMcpServer = null;
+    logger.info('MCP server stopped.');
+  };
+
+  const toggleMcpCmd = vscode.commands.registerCommand('rtlStudio.toggleMcpServer', async () => {
+    try {
+      if (activeMcpServer) {
+        await stopMcpServer();
+        vscode.window.showInformationMessage('RTLStudio MCP server stopped.');
+      } else {
+        const info = await startMcpServer();
+        vscode.window.showInformationMessage(`RTLStudio MCP server running at ${info.url}`);
+      }
+    } catch (err) {
+      vscode.window.showErrorMessage(`MCP server error: ${err.message}`);
+    }
+  });
+
+  const copyMcpConfigCmd = vscode.commands.registerCommand('rtlStudio.copyMcpConfig', async () => {
+    try {
+      const info = activeMcpServer ? activeMcpServer.getInfo() : await startMcpServer();
+      const snippet = JSON.stringify({
+        mcpServers: {
+          'rtl-studio': {
+            url: info.url,
+            headers: info.authRequired ? { Authorization: `Bearer ${info.token}` } : {}
+          }
+        }
+      }, null, 2);
+      if (vscode.env && vscode.env.clipboard && typeof vscode.env.clipboard.writeText === 'function') {
+        await vscode.env.clipboard.writeText(snippet);
+      }
+      vscode.window.showInformationMessage('Copied RTLStudio MCP client config to clipboard.');
+    } catch (err) {
+      vscode.window.showErrorMessage(`Could not copy MCP config: ${err.message}`);
+    }
+  });
+
+  // --- v0.10.0 Track 3: VUnit, cocotb & WCP Waveform Integration ---
+  const runVunitCmd = vscode.commands.registerCommand('rtlStudio.runVunitSuite', async () => {
+    const cfg = vscode.workspace.getConfiguration('rtlStudio');
+    const projRoot = projectManager.getProjectRootDir() || primaryRoot;
+    const runPy = projRoot ? path.join(projRoot, 'run.py') : '';
+    if (!runPy || !fs.existsSync(runPy)) {
+      vscode.window.showWarningMessage(`No VUnit run.py found in ${projRoot || 'workspace'}.`);
+      return;
+    }
+    const pyBin = resolvePythonBinary(cfg.get('pythonPath', ''), projRoot);
+    const outDir = path.join(projRoot, 'vunit_out');
+    const xmlPath = path.join(outDir, 'xunit.xml');
+    clearStaleXml(xmlPath);
+    const args = buildVunitRunArgs({ runPyPath: runPy, outputPath: outDir, xunitXmlPath: xmlPath });
+    setStatusBusy('Running VUnit suite…');
+    logger.cmd(pyBin, args, projRoot);
+    logger.show(true);
+    try {
+      await new Promise((resolve) => {
+        const child = spawnManaged(pyBin, args, { cwd: projRoot, env: getToolEnv() });
+        child.stdout.on('data', (chunk) => {
+          const text = chunk.toString('utf8');
+          logger.raw(text);
+          for (const line of text.split(/\r?\n/)) {
+            const ev = parseVunitStdoutLine(line);
+            if (ev) logger.info(`VUnit ${ev.passed ? 'PASS' : 'FAIL'}: ${ev.name} (${ev.durationSec}s)`);
+          }
+        });
+        child.stderr.on('data', (chunk) => logger.raw(chunk.toString('utf8')));
+        child.on('close', () => resolve());
+        child.on('error', (err) => { logger.error(`VUnit failed to start: ${err.message}`); resolve(); });
+      });
+      if (fs.existsSync(xmlPath)) {
+        const summary = parseJunitXml(fs.readFileSync(xmlPath, 'utf8'));
+        logger.info(`VUnit summary: ${summary.passed}/${summary.total} passed, ${summary.failed} failed, ${summary.skipped} skipped.`);
+        vscode.window.showInformationMessage(`VUnit: ${summary.passed}/${summary.total} passed (${summary.failed} failed).`);
+      }
+    } finally {
+      setStatusReady(hdlIndex);
+    }
+  });
+
+  const runCocotbCmd = vscode.commands.registerCommand('rtlStudio.runCocotbSuite', async () => {
+    const projRoot = projectManager.getProjectRootDir() || primaryRoot;
+    const makefilePath = projRoot ? path.join(projRoot, 'Makefile') : '';
+    if (!makefilePath || !fs.existsSync(makefilePath)) {
+      vscode.window.showWarningMessage(`No cocotb Makefile found in ${projRoot || 'workspace'}.`);
+      return;
+    }
+    const meta = parseCocotbMakefile(fs.readFileSync(makefilePath, 'utf8'));
+    if (!meta) {
+      vscode.window.showWarningMessage(`${makefilePath} does not appear to be a cocotb Makefile.`);
+      return;
+    }
+    const xmlPath = path.join(projRoot, 'results.xml');
+    clearStaleXml(xmlPath);
+    const args = buildCocotbMakeArgs({ sim: meta.sim || 'verilator', generateWaveform: false, resultsXml: xmlPath });
+    setStatusBusy('Running cocotb suite…');
+    logger.cmd('make', args, projRoot);
+    logger.show(true);
+    try {
+      await new Promise((resolve) => {
+        const child = spawnManaged('make', args, { cwd: projRoot, env: getToolEnv() });
+        child.stdout.on('data', (chunk) => logger.raw(chunk.toString('utf8')));
+        child.stderr.on('data', (chunk) => logger.raw(chunk.toString('utf8')));
+        child.on('close', () => resolve());
+        child.on('error', (err) => { logger.error(`cocotb make failed to start: ${err.message}`); resolve(); });
+      });
+      if (fs.existsSync(xmlPath)) {
+        const summary = parseJunitXml(fs.readFileSync(xmlPath, 'utf8'));
+        logger.info(`cocotb summary: ${summary.passed}/${summary.total} passed, ${summary.failed} failed, ${summary.skipped} skipped.`);
+        vscode.window.showInformationMessage(`cocotb: ${summary.passed}/${summary.total} passed (${summary.failed} failed).`);
+      }
+    } finally {
+      setStatusReady(hdlIndex);
+    }
+  });
+
+  const sendSignalToWaveCmd = vscode.commands.registerCommand('rtlStudio.sendSignalToWaveform', async () => {
+    const editor = vscode.window.activeTextEditor;
+    if (!editor) {
+      vscode.window.showWarningMessage('Place the cursor on an HDL signal first.');
+      return;
+    }
+    const wr = editor.document.getWordRangeAtPosition(editor.selection.active, /[A-Za-z_][A-Za-z0-9_$]*/);
+    const sigName = wr ? editor.document.getText(wr) : '';
+    if (!sigName) {
+      vscode.window.showWarningMessage('Could not determine signal name under cursor.');
+      return;
+    }
+    const cfg = vscode.workspace.getConfiguration('rtlStudio');
+    const port = cfg.get('wcpPort', 0) || 0;
+    if (!port) {
+      vscode.window.showWarningMessage('Set rtlStudio.wcpPort to your Surfer/VaporView WCP TCP port first.');
+      return;
+    }
+    try {
+      if (!activeWcpClient || !activeWcpClient.isConnected() || activeWcpClient.port !== port) {
+        if (activeWcpClient) activeWcpClient.close();
+        activeWcpClient = new WcpClient({ port });
+        await activeWcpClient.connect();
+      }
+      const modName = extractModuleName(editor.document.uri.fsPath) || '';
+      const candidates = buildWaveSignalCandidates({
+        signalName: sigName,
+        moduleName: modName,
+        topModule: projectManager.getTopModule() || ''
+      });
+      await activeWcpClient.addVariables(candidates);
+      vscode.window.showInformationMessage(`Sent '${sigName}' to waveform viewer via WCP (port ${port}).`);
+    } catch (err) {
+      vscode.window.showErrorMessage(`WCP send failed: ${err.message}`);
+    }
+  });
+
   context.subscriptions.push(
+    lspDiagnostics,
+    veribleDiagnostics,
+    veribleFmtProvider,
+    formatCmd,
+    veribleLintCmd,
+    toggleMcpCmd,
+    copyMcpConfigCmd,
+    runVunitCmd,
+    runCocotbCmd,
+    sendSignalToWaveCmd,
     statusBarItem,
     outputChannel,
     openCmd,
@@ -2078,6 +2543,14 @@ function activate(context) {
     }).catch((err) => {
       if (logger) logger.error(`Toolchain setup check failed: ${err.message}`);
     });
+    startExternalLspsIfEnabled().catch((err) => {
+      if (logger) logger.warn(`External LSP startup skipped: ${err.message}`);
+    });
+    if (vscode.workspace.getConfiguration('rtlStudio').get('mcp.enabled', false)) {
+      startMcpServer().catch((err) => {
+        if (logger) logger.warn(`MCP server auto-start failed: ${err.message}`);
+      });
+    }
     checkForUpdates(context, { logger }).catch((err) => {
       if (logger) logger.warn(`Background update check failed: ${err.message}`);
     });
@@ -2087,6 +2560,18 @@ function activate(context) {
 function deactivate() {
   if (highlightDecoration) {
     highlightDecoration.dispose();
+  }
+  if (activeLspManager) {
+    activeLspManager.stopAll().catch(() => {});
+    activeLspManager = null;
+  }
+  if (activeMcpServer) {
+    activeMcpServer.stop().catch(() => {});
+    activeMcpServer = null;
+  }
+  if (activeWcpClient) {
+    activeWcpClient.close();
+    activeWcpClient = null;
   }
 }
 

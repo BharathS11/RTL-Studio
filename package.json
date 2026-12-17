@@ -2,7 +2,7 @@
   "name": "rtl-studio",
   "displayName": "RTLStudio",
   "description": "VHDL-2019, Verilog-2005, and SystemVerilog-2023 syntax highlighting, code navigation, real-time slang/ghdl linting, design hierarchy, and interactive RTL/testbench diagrams.",
-  "version": "0.9.6",
+  "version": "0.10.0",
   "publisher": "2siliconai",
   "repository": {
     "type": "git",
@@ -312,6 +312,41 @@
         "command": "rtlStudio.checkForUpdates",
         "title": "RTLStudio: Check for Updates (GitHub)",
         "icon": "$(cloud-download)"
+      },
+      {
+        "command": "rtlStudio.formatDocument",
+        "title": "RTLStudio: Format HDL Document (Verible)",
+        "icon": "$(edit)"
+      },
+      {
+        "command": "rtlStudio.veribleLint",
+        "title": "RTLStudio: Lint Active File with Verible",
+        "icon": "$(checklist)"
+      },
+      {
+        "command": "rtlStudio.toggleMcpServer",
+        "title": "RTLStudio: Start/Stop MCP Server",
+        "icon": "$(radio-tower)"
+      },
+      {
+        "command": "rtlStudio.copyMcpConfig",
+        "title": "RTLStudio: Copy MCP Client Config",
+        "icon": "$(copy)"
+      },
+      {
+        "command": "rtlStudio.runVunitSuite",
+        "title": "RTLStudio: Run VUnit Test Suite",
+        "icon": "$(beaker)"
+      },
+      {
+        "command": "rtlStudio.runCocotbSuite",
+        "title": "RTLStudio: Run cocotb Test Suite",
+        "icon": "$(beaker)"
+      },
+      {
+        "command": "rtlStudio.sendSignalToWaveform",
+        "title": "RTLStudio: Send Signal to Waveform (WCP)",
+        "icon": "$(pulse)"
       }
     ],
     "menus": {
@@ -582,6 +617,66 @@
           "default": "",
           "scope": "application",
           "description": "Extra CLI arguments appended to Yosys simulation commands (e.g. -n 100 -clock clk)."
+        },
+        "rtlStudio.enableExternalLsp": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "description": "Automatically start external HDL LSP servers (slang-server for SV/Verilog, vhdl_ls for VHDL) when installed."
+        },
+        "rtlStudio.slangServerPath": {
+          "type": "string",
+          "default": "",
+          "scope": "application",
+          "description": "Path to the `slang-server` binary. Leave empty to auto-detect on PATH."
+        },
+        "rtlStudio.vhdlLsPath": {
+          "type": "string",
+          "default": "",
+          "scope": "application",
+          "description": "Path to the `vhdl_ls` binary (rust_hdl). Leave empty to auto-detect on PATH."
+        },
+        "rtlStudio.veribleFormatPath": {
+          "type": "string",
+          "default": "",
+          "scope": "application",
+          "description": "Path to the `verible-verilog-format` binary for SystemVerilog/Verilog formatting. Leave empty to auto-detect on PATH."
+        },
+        "rtlStudio.veribleLintPath": {
+          "type": "string",
+          "default": "",
+          "scope": "application",
+          "description": "Path to the `verible-verilog-lint` binary for style linting. Leave empty to auto-detect on PATH."
+        },
+        "rtlStudio.mcp.enabled": {
+          "type": "boolean",
+          "default": false,
+          "scope": "application",
+          "description": "Automatically start the built-in localhost-only MCP server (127.0.0.1) on activation."
+        },
+        "rtlStudio.mcp.port": {
+          "type": "integer",
+          "default": 0,
+          "scope": "application",
+          "description": "TCP port for the built-in MCP server (0 picks an ephemeral localhost port)."
+        },
+        "rtlStudio.mcp.requireAuth": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "description": "Require Bearer token authentication for HTTP requests to the built-in MCP server."
+        },
+        "rtlStudio.pythonPath": {
+          "type": "string",
+          "default": "",
+          "scope": "application",
+          "description": "Path to the Python interpreter for VUnit/cocotb test suites. Leave empty to auto-detect workspace .venv/venv or python3."
+        },
+        "rtlStudio.wcpPort": {
+          "type": "integer",
+          "default": 0,
+          "scope": "application",
+          "description": "TCP port for the Waveform Control Protocol (WCP) server (Surfer/VaporView) on 127.0.0.1."
         }
       }
     },
