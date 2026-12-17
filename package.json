@@ -2,7 +2,7 @@
   "name": "rtl-studio",
   "displayName": "RTLStudio",
   "description": "VHDL-2019, Verilog-2005, SystemVerilog-2023, PipelineC, Pypeline, and Google XLS (DSLX) syntax highlighting, code navigation, real-time linting, design hierarchy, synthesis/simulation flows, and interactive RTL/testbench diagrams.",
-  "version": "0.12.2",
+  "version": "0.12.3",
   "publisher": "2siliconai",
   "repository": {
     "type": "git",

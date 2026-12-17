@@ -433,16 +433,137 @@ function formatHdlDocument(doc, options) {
   return [vscode.TextEdit.replace(fullRange, formatted.join('\n'))];
 }
 
+function lspRangeToVscode(r) {
+  if (!r || !r.start || !r.end) return new vscode.Range(0, 0, 0, 0);
+  return new vscode.Range(
+    new vscode.Position(Math.max(0, r.start.line || 0), Math.max(0, r.start.character || 0)),
+    new vscode.Position(Math.max(0, r.end.line || 0), Math.max(0, r.end.character || 0))
+  );
+}
+
+function lspLocationsToVscode(result) {
+  if (!result) return [];
+  const arr = Array.isArray(result) ? result : [result];
+  const out = [];
+  for (const item of arr) {
+    if (!item) continue;
+    if (item.targetUri && item.targetRange) {
+      out.push({
+        originSelectionRange: item.originSelectionRange ? lspRangeToVscode(item.originSelectionRange) : undefined,
+        targetUri: vscode.Uri.parse(item.targetUri),
+        targetRange: lspRangeToVscode(item.targetRange),
+        targetSelectionRange: lspRangeToVscode(item.targetSelectionRange || item.targetRange)
+      });
+    } else if (item.uri && item.range) {
+      out.push(new vscode.Location(vscode.Uri.parse(item.uri), lspRangeToVscode(item.range)));
+    }
+  }
+  return out;
+}
+
+function lspSymbolKindToVscode(kind) {
+  // LSP SymbolKind is 1-based; VS Code SymbolKind is 0-based.
+  if (typeof kind === 'number' && kind >= 1 && kind <= 26) return kind - 1;
+  return vscode.SymbolKind.Variable;
+}
+
+function lspDocSymbolToVscode(sym) {
+  const range = lspRangeToVscode(sym.range || (sym.location && sym.location.range));
+  const selRange = lspRangeToVscode(sym.selectionRange || sym.range || (sym.location && sym.location.range));
+  const ds = new vscode.DocumentSymbol(
+    sym.name || '',
+    sym.detail || '',
+    lspSymbolKindToVscode(sym.kind),
+    range,
+    selRange
+  );
+  if (Array.isArray(sym.children) && sym.children.length > 0) {
+    ds.children = sym.children.map(lspDocSymbolToVscode);
+  }
+  return ds;
+}
+
+function lspHoverToMarkdown(hoverResult) {
+  if (!hoverResult || !hoverResult.contents) return null;
+  const c = hoverResult.contents;
+  const parts = [];
+  const pushVal = (v) => {
+    if (!v) return;
+    if (typeof v === 'string') parts.push(v);
+    else if (typeof v.value === 'string') {
+      if (v.language) parts.push('```' + v.language + '\n' + v.value + '\n```');
+      else parts.push(v.value);
+    }
+  };
+  if (Array.isArray(c)) c.forEach(pushVal);
+  else pushVal(c);
+  if (!parts.length) return null;
+  return new vscode.MarkdownString(parts.join('\n\n'));
+}
+
+function lspWorkspaceEditToVscode(wsEdit) {
+  if (!wsEdit) return null;
+  const edit = new vscode.WorkspaceEdit();
+  let count = 0;
+  if (wsEdit.changes && typeof wsEdit.changes === 'object') {
+    for (const [uriStr, edits] of Object.entries(wsEdit.changes)) {
+      const uri = vscode.Uri.parse(uriStr);
+      for (const e of edits || []) {
+        if (!e || !e.range) continue;
+        edit.replace(uri, lspRangeToVscode(e.range), e.newText || '');
+        count++;
+      }
+    }
+  }
+  if (Array.isArray(wsEdit.documentChanges)) {
+    for (const dc of wsEdit.documentChanges) {
+      if (!dc || !dc.textDocument || !dc.textDocument.uri || !Array.isArray(dc.edits)) continue;
+      const uri = vscode.Uri.parse(dc.textDocument.uri);
+      for (const e of dc.edits) {
+        if (!e || !e.range) continue;
+        edit.replace(uri, lspRangeToVscode(e.range), e.newText || '');
+        count++;
+      }
+    }
+  }
+  return count > 0 ? edit : null;
+}
+
+function lspTextEditsToVscode(edits) {
+  if (!Array.isArray(edits) || edits.length === 0) return [];
+  return edits
+    .filter(e => e && e.range)
+    .map(e => vscode.TextEdit.replace(lspRangeToVscode(e.range), e.newText || ''));
+}
+
 /**
- * Register all HDL language providers for VHDL, Verilog, and SystemVerilog.
+ * Register all HDL language providers for VHDL, Verilog, SystemVerilog, PipelineC, Pypeline, and DSLX.
+ * When an external LSP (e.g. Google `dslx_ls`, `slang-server`, or `vhdl_ls`) is active and advertises
+ * a capability, queries are delegated to the LSP first with transparent fallback to the built-in index.
  */
-function registerHdlLanguageFeatures(context, index) {
+function registerHdlLanguageFeatures(context, index, options = {}) {
   const subs = [];
+  const getLspClient = (doc, capability) => {
+    const mgr = typeof options.getLspManager === 'function' ? options.getLspManager() : options.lspManager;
+    if (!mgr || !doc || !doc.uri || doc.uri.scheme !== 'file') return null;
+    const client = mgr.getClientForLanguage(doc.languageId, doc.uri.fsPath);
+    if (!client || (capability && !client.supportsCapability(capability))) return null;
+    client.ensureOpen(doc.uri.toString(), doc.languageId, doc.version || 1, doc.getText());
+    return client;
+  };
 
   // 1. Go to Definition & Go to Declaration (F12 / Cmd+Click)
-  const resolveDefLinks = (doc, position) => {
+  const resolveDefLinks = async (doc, position) => {
     const docKind = getDocKind(doc);
     if (!docKind) return null;
+    const lsp = getLspClient(doc, 'definitionProvider');
+    if (lsp) {
+      try {
+        const res = await lsp.definition(doc.uri.toString(), position.line, position.character);
+        const locs = lspLocationsToVscode(res);
+        if (locs.length > 0) return locs;
+      } catch (_) {}
+    }
     index.ensureProjectIndexed(doc.uri.fsPath);
     const info = getWordAndScopeAt(doc, position);
     if (!info) return null;
@@ -495,9 +616,22 @@ function registerHdlLanguageFeatures(context, index) {
 
   // 3. Find All References (Shift+F12)
   subs.push(vscode.languages.registerReferenceProvider(HDL_SELECTOR, {
-    provideReferences(doc, position) {
+    async provideReferences(doc, position, refContext) {
       const docKind = getDocKind(doc);
       if (!docKind) return [];
+      const lsp = getLspClient(doc, 'referencesProvider');
+      if (lsp) {
+        try {
+          const res = await lsp.references(
+            doc.uri.toString(),
+            position.line,
+            position.character,
+            refContext ? Boolean(refContext.includeDeclaration) : true
+          );
+          const locs = lspLocationsToVscode(res);
+          if (locs.length > 0) return locs;
+        } catch (_) {}
+      }
       index.ensureProjectIndexed(doc.uri.fsPath);
       const info = getWordAndScopeAt(doc, position);
       if (!info) return [];
@@ -509,9 +643,9 @@ function registerHdlLanguageFeatures(context, index) {
     }
   }));
 
-  // 4. Hover Information (signature, type, direction, file:line, doc comments)
+  // 4. Hover Information (static number base conversion + external LSP hover + built-in index fallback)
   subs.push(vscode.languages.registerHoverProvider(HDL_SELECTOR, {
-    provideHover(doc, position) {
+    async provideHover(doc, position) {
       const docKind = getDocKind(doc);
       if (!docKind) return null;
       index.ensureProjectIndexed(doc.uri.fsPath);
@@ -529,14 +663,31 @@ function registerHdlLanguageFeatures(context, index) {
       }
 
       const info = getWordAndScopeAt(doc, position);
-      if (!info) return null;
       const isVhdl = docKind === 'vhdl';
-      const defs = index.findDefinitions(info.word, {
+      const defs = info ? index.findDefinitions(info.word, {
         currentFile: doc.uri.fsPath,
         scopePrefix: info.scopePrefix,
         isVhdl
-      });
-      if (!defs.length) return null;
+      }) : [];
+
+      const lsp = getLspClient(doc, 'hoverProvider');
+      if (lsp) {
+        try {
+          const lspHover = await lsp.hover(doc.uri.toString(), position.line, position.character);
+          const md = lspHoverToMarkdown(lspHover);
+          if (md) {
+            if (defs.length > 0) {
+              const staticVal = resolveStaticSymbolValue(defs[0], index, { currentFile: doc.uri.fsPath, isVhdl });
+              if (staticVal) {
+                md.appendMarkdown('\n\n' + formatNumberHoverMarkdown(staticVal, { heading: '**Static Value**' }));
+              }
+            }
+            return new vscode.Hover(md, lspHover.range ? lspRangeToVscode(lspHover.range) : (info && info.wordRange));
+          }
+        } catch (_) {}
+      }
+
+      if (!info || !defs.length) return null;
 
       const d = defs[0];
       const langId = d.isDslx ? 'dslx' : d.isPipelinec ? 'c' : d.isPypeline ? 'python' : d.isVhdl ? 'vhdl' : 'systemverilog';
@@ -564,9 +715,18 @@ function registerHdlLanguageFeatures(context, index) {
 
   // 5. Document Outline (Cmd+Shift+O)
   subs.push(vscode.languages.registerDocumentSymbolProvider(HDL_SELECTOR, {
-    provideDocumentSymbols(doc) {
+    async provideDocumentSymbols(doc) {
       const docKind = getDocKind(doc);
       if (!docKind) return [];
+      const lsp = getLspClient(doc, 'documentSymbolProvider');
+      if (lsp) {
+        try {
+          const res = await lsp.documentSymbol(doc.uri.toString());
+          if (Array.isArray(res) && res.length > 0) {
+            return res.map(lspDocSymbolToVscode);
+          }
+        } catch (_) {}
+      }
       index.ensureProjectIndexed(doc.uri.fsPath);
       const syms = index.getFileSymbols(doc.uri.fsPath);
       const topLevel = [];
@@ -628,9 +788,21 @@ function registerHdlLanguageFeatures(context, index) {
 
   // 7. Semantic Occurrence Highlighting (same file)
   subs.push(vscode.languages.registerDocumentHighlightProvider(HDL_SELECTOR, {
-    provideDocumentHighlights(doc, position) {
+    async provideDocumentHighlights(doc, position) {
       const docKind = getDocKind(doc);
       if (!docKind) return [];
+      const lsp = getLspClient(doc, 'documentHighlightProvider');
+      if (lsp) {
+        try {
+          const res = await lsp.documentHighlight(doc.uri.toString(), position.line, position.character);
+          if (Array.isArray(res) && res.length > 0) {
+            return res.map(h => new vscode.DocumentHighlight(
+              lspRangeToVscode(h.range),
+              h.kind === 3 ? vscode.DocumentHighlightKind.Write : h.kind === 2 ? vscode.DocumentHighlightKind.Read : vscode.DocumentHighlightKind.Text
+            ));
+          }
+        } catch (_) {}
+      }
       index.ensureProjectIndexed(doc.uri.fsPath);
       const info = getWordAndScopeAt(doc, position);
       if (!info) return [];
@@ -653,9 +825,17 @@ function registerHdlLanguageFeatures(context, index) {
       if (!info) throw new Error('Place cursor on an HDL identifier to rename.');
       return info.wordRange;
     },
-    provideRenameEdits(doc, position, newName) {
+    async provideRenameEdits(doc, position, newName) {
       const docKind = getDocKind(doc);
       if (!docKind) return null;
+      const lsp = getLspClient(doc, 'renameProvider');
+      if (lsp) {
+        try {
+          const res = await lsp.rename(doc.uri.toString(), position.line, position.character, newName);
+          const edit = lspWorkspaceEditToVscode(res);
+          if (edit) return edit;
+        } catch (_) {}
+      }
       index.ensureProjectIndexed(doc.uri.fsPath);
       const info = getWordAndScopeAt(doc, position);
       if (!info) return null;
@@ -780,7 +960,7 @@ function registerHdlLanguageFeatures(context, index) {
             lenses.push(new vscode.CodeLens(range, {
               title: '$(beaker) Run Test (Interpreter)',
               command: 'rtlStudio.xlsTestInterpreter',
-              arguments: [doc.uri, s.name]
+              arguments: [doc.uri, s.name, true]
             }));
           } else {
             lenses.push(new vscode.CodeLens(range, {
@@ -888,11 +1068,19 @@ function registerHdlLanguageFeatures(context, index) {
     }
   }));
 
-  // 13. Document Formatting (uses dslx_fmt when available for .x files)
+  // 13. Document Formatting (delegates to dslx_ls or dslx_fmt when available for .x files)
   subs.push(vscode.languages.registerDocumentFormattingEditProvider(HDL_SELECTOR, {
-    async provideDocumentFormattingEdits(doc, options) {
+    async provideDocumentFormattingEdits(doc, fmtOptions) {
       const docKind = getDocKind(doc);
       if (docKind === 'dslx') {
+        const lsp = getLspClient(doc, 'documentFormattingProvider');
+        if (lsp) {
+          try {
+            const res = await lsp.formatting(doc.uri.toString(), fmtOptions);
+            const edits = lspTextEditsToVscode(res);
+            if (edits.length > 0) return edits;
+          } catch (_) {}
+        }
         const cfg = vscode.workspace.getConfiguration('rtlStudio');
         const tc = resolveXlsToolchain(cfg.get('xlsPath', ''));
         if (tc.dslxFmt) {
@@ -903,9 +1091,61 @@ function registerHdlLanguageFeatures(context, index) {
           }
         }
       }
-      return formatHdlDocument(doc, options);
+      return formatHdlDocument(doc, fmtOptions);
     }
   }));
+
+  // 14. Document Links (e.g. Google dslx_ls clickable `import` links)
+  if (typeof vscode.languages.registerDocumentLinkProvider === 'function') {
+    subs.push(vscode.languages.registerDocumentLinkProvider(HDL_SELECTOR, {
+      async provideDocumentLinks(doc) {
+        const lsp = getLspClient(doc, 'documentLinkProvider');
+        if (!lsp) return [];
+        try {
+          const res = await lsp.documentLink(doc.uri.toString());
+          if (!Array.isArray(res)) return [];
+          return res
+            .filter(l => l && l.range && l.target)
+            .map(l => new vscode.DocumentLink(lspRangeToVscode(l.range), vscode.Uri.parse(l.target)));
+        } catch (_) {
+          return [];
+        }
+      }
+    }));
+  }
+
+  // 15. Inlay Hints (e.g. Google dslx_ls inferred DSLX types)
+  if (typeof vscode.languages.registerInlayHintsProvider === 'function' && typeof vscode.InlayHint === 'function') {
+    subs.push(vscode.languages.registerInlayHintsProvider(HDL_SELECTOR, {
+      async provideInlayHints(doc, range) {
+        const lsp = getLspClient(doc, 'inlayHintProvider');
+        if (!lsp) return [];
+        try {
+          const lspRange = {
+            start: { line: range.start.line, character: range.start.character },
+            end: { line: range.end.line, character: range.end.character }
+          };
+          const res = await lsp.inlayHint(doc.uri.toString(), lspRange);
+          if (!Array.isArray(res)) return [];
+          return res
+            .filter(h => h && h.position && h.label !== undefined)
+            .map((h) => {
+              const pos = new vscode.Position(Math.max(0, h.position.line || 0), Math.max(0, h.position.character || 0));
+              const label = typeof h.label === 'string'
+                ? h.label
+                : Array.isArray(h.label) ? h.label.map(p => (p && p.value) || '').join('') : String(h.label);
+              const kind = h.kind === 1 ? vscode.InlayHintKind.Type : h.kind === 2 ? vscode.InlayHintKind.Parameter : undefined;
+              const hint = new vscode.InlayHint(pos, label, kind);
+              if (h.paddingLeft) hint.paddingLeft = true;
+              if (h.paddingRight) hint.paddingRight = true;
+              return hint;
+            });
+        } catch (_) {
+          return [];
+        }
+      }
+    }));
+  }
 
   context.subscriptions.push(...subs);
 }

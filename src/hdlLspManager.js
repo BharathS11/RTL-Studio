@@ -99,17 +99,26 @@ class HdlLspManager {
     this.logger = options.logger || null;
     this.onDiagnostics = options.onDiagnostics || (() => {});
     this.onOwnershipChange = options.onOwnershipChange || (() => {});
-    this.clients = new Map(); // 'sv' | 'vhdl' -> LspClient
+    this.clients = new Map(); // 'sv' | 'vhdl' | 'dslx' -> LspClient
+  }
+
+  static getKeyForLanguage(languageId, fsPath = '') {
+    if (languageId === 'vhdl' || /\.(vhd|vhdl|vho|vht)$/i.test(fsPath || '')) return 'vhdl';
+    if (languageId === 'dslx' || /\.x$/i.test(fsPath || '')) return 'dslx';
+    if (languageId === 'systemverilog' || languageId === 'verilog' || /\.(sv|svh|sva|svp|v|vh|vl)$/i.test(fsPath || '')) return 'sv';
+    return null;
   }
 
   isLanguageServed(languageId) {
-    const key = languageId === 'vhdl' ? 'vhdl' : languageId === 'dslx' ? 'dslx' : 'sv';
+    const key = HdlLspManager.getKeyForLanguage(languageId);
+    if (!key) return false;
     const client = this.clients.get(key);
     return Boolean(client && client.isReady());
   }
 
-  getClientForLanguage(languageId) {
-    const key = languageId === 'vhdl' ? 'vhdl' : languageId === 'dslx' ? 'dslx' : 'sv';
+  getClientForLanguage(languageId, fsPath = '') {
+    const key = HdlLspManager.getKeyForLanguage(languageId, fsPath);
+    if (!key) return null;
     const client = this.clients.get(key);
     return client && client.isReady() ? client : null;
   }
@@ -136,6 +145,59 @@ class HdlLspManager {
     this.clients.set(key, client);
     await client.start(rootUri);
     return client;
+  }
+
+  notifyOpen(doc) {
+    if (!doc || !doc.uri || doc.uri.scheme !== 'file') return false;
+    const client = this.getClientForLanguage(doc.languageId, doc.uri.fsPath);
+    if (!client) return false;
+    return client.didOpen(doc.uri.toString(), doc.languageId, doc.version || 1, doc.getText());
+  }
+
+  notifyChange(event) {
+    const doc = event && event.document;
+    if (!doc || !doc.uri || doc.uri.scheme !== 'file') return false;
+    const client = this.getClientForLanguage(doc.languageId, doc.uri.fsPath);
+    if (!client) return false;
+    const uri = doc.uri.toString();
+    const version = doc.version || 1;
+    if (!client.isDocumentOpen(uri)) {
+      return client.didOpen(uri, doc.languageId, version, doc.getText());
+    }
+    const incremental = Array.isArray(event.contentChanges)
+      ? event.contentChanges
+        .filter(c => c && c.range && c.range.start && c.range.end)
+        .map(c => ({
+          range: {
+            start: { line: c.range.start.line, character: c.range.start.character },
+            end: { line: c.range.end.line, character: c.range.end.character }
+          },
+          text: c.text
+        }))
+      : null;
+    return client.didChange(uri, version, doc.getText(), incremental);
+  }
+
+  notifySave(doc) {
+    if (!doc || !doc.uri || doc.uri.scheme !== 'file') return false;
+    const client = this.getClientForLanguage(doc.languageId, doc.uri.fsPath);
+    if (!client) return false;
+    return client.didSave(doc.uri.toString(), doc.getText());
+  }
+
+  notifyClose(doc) {
+    if (!doc || !doc.uri || doc.uri.scheme !== 'file') return false;
+    const client = this.getClientForLanguage(doc.languageId, doc.uri.fsPath);
+    if (!client) return false;
+    return client.didClose(doc.uri.toString());
+  }
+
+  syncOpenDocuments(textDocuments = []) {
+    let count = 0;
+    for (const doc of textDocuments || []) {
+      if (this.notifyOpen(doc)) count++;
+    }
+    return count;
   }
 
   async stopAll() {

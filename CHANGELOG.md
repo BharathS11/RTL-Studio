@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.12.3 — Full Google XLS `dslx_ls` LSP Wiring & End-to-End XLS/PipelineC Fixes
+- **Full `dslx_ls` (and External LSP) Document Sync & Request Delegation (`src/lspClient.js`, `src/hdlLspManager.js`, `src/hdlLanguageFeatures.js`, `src/xlsSupport.js`, `src/extension.js`):**
+  - Wired `textDocument/didOpen`, `didChange` (incremental when supported), `didSave`, and `didClose` notifications for `dslx_ls`, `slang-server`, and `vhdl_ls`, plus immediate sync of already-open editors on LSP startup and lazy `dslx_ls` launch when opening `.x` files mid-session.
+  - Auto-discovered the Google XLS `stdlib/` directory (`std.x`) in `resolveXlsToolchain()` and passed `--stdlib_path` and `--dslx_path` to `dslx_ls` (and `--dslx_stdlib_path` to `interpreter_main`/`ir_converter_main`).
+  - Delegated Go to Definition, Document Symbols, Document Highlights, Rename, Formatting (`dslx_ls` → `dslx_fmt` → built-in brace indenter), clickable `import` Document Links, and inferred-type Inlay Hints to `dslx_ls` with transparent fallback to RTLStudio's built-in index (while preserving static number base-conversion hovers and completions).
+- **XLS End-to-End Runtime Fixes (`src/extension.js`, `src/xlsSupport.js`, `src/hdlLanguageFeatures.js`):**
+  - Replaced invalid `projectManager.recordTbResult(...)` and `projectManager.recordWaveform(...)` calls with `recordTestbenchResult(...)` and `recordSimulationWaveforms(...)`, and replaced unimported `splitArgs(toolArgs.*)` calls with `getCompileArgs('verilator', toolArgs)` / `getSimArgs('verilator', toolArgs)`.
+  - Added automatic `--trace-fst` → `--trace` (`.vcd`) Verilator fallback in `simulateDslxDesign` when `lz4.h` is unavailable (e.g. macOS OSS CAD Suite), and sanitized XLS `__<pkg>__<fn>` double-underscore prefixes in auto-generated Verilator testbench names (`tb_<pkg>_<fn>`) so Verilator does not mangle the simulation executable name.
+  - Resolved the actual XLS-emitted Verilog top module name (`__<pkg>__<fn>`) via `parseVerilogModulePorts()` before opening generated schematics in Yosys `read_slang`.
+  - Fixed `#[test]` CodeLens and multi-argument CodeLens target resolution for both XLS and PipelineC commands, and fixed reversed `(toolArgs, 'pipelinec')` argument order in `getCompileArgs`/`getSimArgs` for PipelineC.
+- **Self-Tests & Regression Suite (`test/lspAndVerible.test.js`, `test/xlsSupport.test.js`, `test/performanceOptimizations.test.js`):**
+  - Added unit tests for `HdlLspManager` document sync, a live end-to-end `dslx_ls` round-trip test (diagnostics, definition, symbols, inlay hints), XLS `tbName` double-underscore sanitization, and static regression guards for `extension.js`. Fixed stale `^0\.9\.\d+$` version regex in `test/performanceOptimizations.test.js`.
+
 ## 0.12.2 — Fix Google XLS Bazel Target Paths on macOS
 - **Fix (Bazel Targets in `scripts/install-xls.sh`):** Updated the Bazel build targets and `bazel-bin/` copy paths for `interpreter_main` (`//xls/dslx:interpreter_main`) and `dslx_fmt` (`//xls/dslx:dslx_fmt`) to match `google/xls`'s actual `xls/dslx/BUILD` layout.
 - **Tests:** Added regression assertion in `test/xlsSupport.test.js` verifying all 6 Bazel targets in `scripts/install-xls.sh`.

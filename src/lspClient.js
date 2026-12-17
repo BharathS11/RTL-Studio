@@ -29,6 +29,7 @@ class LspClient {
     this.syncKind = 1; // 1 = Full, 2 = Incremental
     this._seq = 0;
     this._pending = new Map();
+    this._openDocs = new Map(); // uri -> version
     this._buf = Buffer.alloc(0);
     this._exitTimestamps = [];
     this._shuttingDown = false;
@@ -42,6 +43,12 @@ class LspClient {
 
   isReady() {
     return this.state === 'ready' && Boolean(this.proc && !this.proc.killed);
+  }
+
+  supportsCapability(capName) {
+    if (!this.isReady() || !this.serverCapabilities) return false;
+    const cap = this.serverCapabilities[capName];
+    return Boolean(cap && cap !== false);
   }
 
   _checkCircuitBreaker() {
@@ -77,6 +84,7 @@ class LspClient {
     if (!this._checkCircuitBreaker()) return null;
 
     this._shuttingDown = false;
+    this._openDocs.clear();
     this._setState('starting');
 
     try {
@@ -101,11 +109,13 @@ class LspClient {
     this.proc.on('error', (err) => {
       if (this.logger) this.logger.warn(`[${this.name}] Process error: ${err.message}`);
       this._rejectAllPending(err);
+      this._openDocs.clear();
       this._setState('unavailable');
     });
     this.proc.on('exit', (code, signal) => {
       this._rejectAllPending(new Error(`LSP ${this.name} exited (code=${code}, signal=${signal})`));
       this.proc = null;
+      this._openDocs.clear();
       if (!this._shuttingDown) {
         this._exitTimestamps.push(Date.now());
         if (this._checkCircuitBreaker()) {
@@ -129,7 +139,11 @@ class LspClient {
           definition: {},
           references: {},
           rename: { prepareSupport: true },
-          documentSymbol: { hierarchicalDocumentSymbolSupport: true }
+          documentSymbol: { hierarchicalDocumentSymbolSupport: true },
+          documentHighlight: {},
+          formatting: {},
+          documentLink: {},
+          inlayHint: {}
         },
         workspace: {
           workspaceFolders: true
@@ -233,18 +247,29 @@ class LspClient {
     return true;
   }
 
+  isDocumentOpen(uri) {
+    return this._openDocs.has(uri);
+  }
+
   didOpen(uri, languageId, version, text) {
+    this._openDocs.set(uri, version || 1);
     return this.sendNotification('textDocument/didOpen', {
-      textDocument: { uri, languageId, version, text }
+      textDocument: { uri, languageId, version: version || 1, text }
     });
   }
 
+  ensureOpen(uri, languageId, version, text) {
+    if (this._openDocs.has(uri)) return true;
+    return this.didOpen(uri, languageId, version, text);
+  }
+
   didChange(uri, version, fullText, incrementalChanges) {
+    this._openDocs.set(uri, version || 1);
     const contentChanges = (this.syncKind === 2 && Array.isArray(incrementalChanges) && incrementalChanges.length > 0)
       ? incrementalChanges
       : [{ text: fullText }];
     return this.sendNotification('textDocument/didChange', {
-      textDocument: { uri, version },
+      textDocument: { uri, version: version || 1 },
       contentChanges
     });
   }
@@ -256,13 +281,81 @@ class LspClient {
   }
 
   didClose(uri) {
+    this._openDocs.delete(uri);
     return this.sendNotification('textDocument/didClose', {
       textDocument: { uri }
     });
   }
 
+  definition(uri, line, character) {
+    return this.sendRequest('textDocument/definition', {
+      textDocument: { uri },
+      position: { line, character }
+    });
+  }
+
+  hover(uri, line, character) {
+    return this.sendRequest('textDocument/hover', {
+      textDocument: { uri },
+      position: { line, character }
+    });
+  }
+
+  documentSymbol(uri) {
+    return this.sendRequest('textDocument/documentSymbol', {
+      textDocument: { uri }
+    });
+  }
+
+  documentHighlight(uri, line, character) {
+    return this.sendRequest('textDocument/documentHighlight', {
+      textDocument: { uri },
+      position: { line, character }
+    });
+  }
+
+  references(uri, line, character, includeDeclaration = true) {
+    return this.sendRequest('textDocument/references', {
+      textDocument: { uri },
+      position: { line, character },
+      context: { includeDeclaration }
+    });
+  }
+
+  rename(uri, line, character, newName) {
+    return this.sendRequest('textDocument/rename', {
+      textDocument: { uri },
+      position: { line, character },
+      newName
+    });
+  }
+
+  formatting(uri, options = { tabSize: 4, insertSpaces: true }) {
+    return this.sendRequest('textDocument/formatting', {
+      textDocument: { uri },
+      options: {
+        tabSize: (options && options.tabSize) || 4,
+        insertSpaces: options && options.insertSpaces !== undefined ? Boolean(options.insertSpaces) : true
+      }
+    });
+  }
+
+  documentLink(uri) {
+    return this.sendRequest('textDocument/documentLink', {
+      textDocument: { uri }
+    });
+  }
+
+  inlayHint(uri, range) {
+    return this.sendRequest('textDocument/inlayHint', {
+      textDocument: { uri },
+      range
+    });
+  }
+
   async stop() {
     if (!this.proc) {
+      this._openDocs.clear();
       this._setState('stopped');
       return;
     }
@@ -286,6 +379,7 @@ class LspClient {
     });
     this.proc = null;
     this._buf = Buffer.alloc(0);
+    this._openDocs.clear();
     this._setState('stopped');
   }
 }

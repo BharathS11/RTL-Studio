@@ -139,3 +139,92 @@ test('HdlLspManager builds and writes .slang/server.json and vhdl_ls.toml withou
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('HdlLspManager maps languages and forwards open/change/save/close notifications', () => {
+  const { HdlLspManager } = require('../src/hdlLspManager');
+  assert.equal(HdlLspManager.getKeyForLanguage('dslx', '/tmp/a.x'), 'dslx');
+  assert.equal(HdlLspManager.getKeyForLanguage('plaintext', '/tmp/a.x'), 'dslx');
+  assert.equal(HdlLspManager.getKeyForLanguage('vhdl', '/tmp/a.vhd'), 'vhdl');
+  assert.equal(HdlLspManager.getKeyForLanguage('systemverilog', '/tmp/a.sv'), 'sv');
+  assert.equal(HdlLspManager.getKeyForLanguage('javascript', '/tmp/a.js'), null);
+
+  const mgr = new HdlLspManager();
+  const sent = [];
+  const fakeClient = {
+    isReady: () => true,
+    syncKind: 2,
+    isDocumentOpen: (u) => sent.some(s => s.op === 'open' && s.uri === u),
+    didOpen: (uri, lang, ver, text) => { sent.push({ op: 'open', uri, lang, ver, text }); return true; },
+    didChange: (uri, ver, text, inc) => { sent.push({ op: 'change', uri, ver, text, inc }); return true; },
+    didSave: (uri, text) => { sent.push({ op: 'save', uri, text }); return true; },
+    didClose: (uri) => { sent.push({ op: 'close', uri }); return true; }
+  };
+  mgr.clients.set('dslx', fakeClient);
+
+  const doc = {
+    uri: { scheme: 'file', fsPath: '/tmp/foo.x', toString: () => 'file:///tmp/foo.x' },
+    languageId: 'dslx',
+    version: 1,
+    getText: () => 'pub fn f(x: u8) -> u8 { x }\n'
+  };
+  assert.equal(mgr.notifyOpen(doc), true);
+  assert.equal(mgr.notifyChange({
+    document: { ...doc, version: 2 },
+    contentChanges: [{ range: { start: { line: 0, character: 24 }, end: { line: 0, character: 25 } }, text: 'x + u8:1' }]
+  }), true);
+  assert.equal(mgr.notifySave(doc), true);
+  assert.equal(mgr.notifyClose(doc), true);
+  assert.deepEqual(sent.map(s => s.op), ['open', 'change', 'save', 'close']);
+  assert.equal(sent[1].inc.length, 1);
+  assert.equal(sent[1].inc[0].text, 'x + u8:1');
+});
+
+test('Live dslx_ls round-trip (when installed): diagnostics, definition, symbols, rename, inlayHint', async (t) => {
+  const { resolveXlsToolchain } = require('../src/xlsSupport');
+  const tc = resolveXlsToolchain(fs.existsSync('/Users/manojv/xls') ? '/Users/manojv/xls' : '');
+  if (!tc.dslxLs) {
+    t.skip('dslx_ls not installed on this machine');
+    return;
+  }
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rtl-dslx-lsp-live-'));
+  const dslxFile = path.join(tmpDir, 'adder.x');
+  const validCode = 'pub fn add_u8(a: u8, b: u8) -> u8 {\n  let sum = a + b;\n  sum\n}\n#[test]\nfn t() { assert_eq(add_u8(u8:1, u8:2), u8:3); }\n';
+  fs.writeFileSync(dslxFile, validCode, 'utf8');
+  const uri = 'file://' + dslxFile;
+  const diags = [];
+  const args = [];
+  if (tc.stdlibDir) args.push(`--stdlib_path=${tc.stdlibDir}`);
+  args.push(`--dslx_path=${tmpDir}`);
+  const client = new LspClient({
+    name: 'dslx_ls',
+    command: tc.dslxLs,
+    args,
+    cwd: tmpDir,
+    onDiagnostics: (_u, list) => diags.push(list)
+  });
+  try {
+    const caps = await client.start('file://' + tmpDir);
+    assert.ok(caps && caps.definitionProvider, 'dslx_ls should advertise definitionProvider');
+    client.didOpen(uri, 'dslx', 1, validCode);
+    await new Promise(r => setTimeout(r, 300));
+    const syms = await client.documentSymbol(uri);
+    assert.ok(Array.isArray(syms) && syms.some(s => s.name === 'add_u8'));
+    const def = await client.definition(uri, 5, 20);
+    assert.ok(Array.isArray(def) && def.length >= 1 && def[0].range.start.line === 0);
+    const hints = await client.inlayHint(uri, { start: { line: 0, character: 0 }, end: { line: 6, character: 0 } });
+    assert.ok(Array.isArray(hints) && hints.length >= 1);
+
+    diags.length = 0;
+    client.didChange(uri, 2, validCode.replace('let sum = a + b;', 'let sum: u16 = a + b;'));
+    await new Promise(r => setTimeout(r, 400));
+    assert.ok(diags.some(list => list.length > 0), 'type mismatch should publish a live diagnostic');
+
+    diags.length = 0;
+    client.didChange(uri, 3, validCode);
+    await new Promise(r => setTimeout(r, 400));
+    assert.ok(diags.some(list => list.length === 0), 'fixing the error should clear diagnostics');
+  } finally {
+    await client.stop();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

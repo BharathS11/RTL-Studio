@@ -280,10 +280,10 @@ test('numberHover parses DSLX typed numeric literals', () => {
   assert.equal(bin.width, 12);
 });
 
-test('package.json and DSLX grammar/config files are valid for v0.12.2', () => {
+test('package.json and DSLX grammar/config files are valid for v0.12.3', () => {
   const root = path.join(__dirname, '..');
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '0.12.2');
+  assert.equal(pkg.version, '0.12.3');
   assert.ok(pkg.contributes.languages.some(l => l.id === 'dslx' && l.extensions.includes('.x')));
   assert.ok(pkg.contributes.grammars.some(g => g.language === 'dslx'));
   assert.ok(pkg.contributes.commands.some(c => c.command === 'rtlStudio.xlsFullFlow'));
@@ -298,10 +298,32 @@ test('package.json and DSLX grammar/config files are valid for v0.12.2', () => {
   assert.ok(langCfg.comments && langCfg.comments.lineComment === '//');
 });
 
+test('generateVerilatorHarnessForXlsVerilog strips XLS double-underscore prefixes from tbName', () => {
+  const sv = 'module __adder__add_u8(input wire clk, input wire rst, input wire [7:0] a, output wire [7:0] out); endmodule\n';
+  const harness = generateVerilatorHarnessForXlsVerilog(sv, 'add_u8', { cycles: 10, traceFile: 'add_u8.vcd' });
+  assert.equal(harness.moduleName, '__adder__add_u8');
+  assert.equal(harness.tbName, 'tb_adder_add_u8');
+  assert.ok(!harness.tbName.includes('__'), 'tbName must not contain __ to prevent Verilator binary name mangling');
+});
+
 test('extension.js passes { logger } options object to runStandaloneToolInstaller for xls', () => {
   const extSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'extension.js'), 'utf8');
   assert.ok(extSrc.includes("runStandaloneToolInstaller(context, 'xls', {"));
   assert.ok(!extSrc.includes("runStandaloneToolInstaller(context, 'xls', logger)"));
+});
+
+test('extension.js has no invalid projectManager/splitArgs calls and wires XLS VCD fallback + LSP sync', () => {
+  const extSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'extension.js'), 'utf8');
+  assert.ok(!extSrc.includes('projectManager.recordTbResult'), 'must use recordTestbenchResult, not recordTbResult');
+  assert.ok(!extSrc.includes('projectManager.recordWaveform('), 'must use recordSimulationWaveforms, not recordWaveform');
+  assert.ok(!extSrc.includes('splitArgs(toolArgs.'), 'must use getCompileArgs/getSimArgs instead of unimported splitArgs');
+  assert.ok(!extSrc.includes("getCompileArgs(toolArgs, 'pipelinec')"), 'getCompileArgs expects (tool, toolArgs)');
+  assert.ok(!extSrc.includes("getSimArgs(toolArgs, 'pipelinec')"), 'getSimArgs expects (tool, toolArgs)');
+  assert.ok(extSrc.includes('activeLspManager.notifyOpen(doc)'), 'must forward didOpen to activeLspManager');
+  assert.ok(extSrc.includes('activeLspManager.notifyChange(e)'), 'must forward didChange to activeLspManager');
+  assert.ok(extSrc.includes('activeLspManager.notifySave(doc)'), 'must forward didSave to activeLspManager');
+  assert.ok(extSrc.includes('activeLspManager.notifyClose(doc)'), 'must forward didClose to activeLspManager');
+  assert.ok(extSrc.includes('parseVerilogModulePorts('), 'XLS schematic flow must resolve actual __pkg__fn Verilog top module');
 });
 
 test('scripts/install-xls.sh uses exact google/xls Bazel target paths', () => {

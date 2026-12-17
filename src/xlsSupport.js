@@ -446,10 +446,37 @@ function resolveXlsToolchain(configuredPath = '') {
 
   const rootDir = interpreter ? path.dirname(interpreter)
     : irConverter ? path.dirname(irConverter)
-    : codegen ? path.dirname(codegen) : '';
+    : codegen ? path.dirname(codegen)
+    : dslxLs ? path.dirname(dslxLs) : '';
+
+  let stdlibDir = '';
+  const stdlibCandidates = [];
+  if (rootDir) {
+    stdlibCandidates.push(
+      path.join(rootDir, 'stdlib'),
+      path.join(path.dirname(rootDir), 'stdlib'),
+      path.join(path.dirname(rootDir), 'src', 'xls', 'dslx', 'stdlib'),
+      path.join(rootDir, 'xls', 'dslx', 'stdlib')
+    );
+  }
+  for (const r of knownRoots) {
+    stdlibCandidates.push(
+      path.join(r, 'stdlib'),
+      path.join(r, 'src', 'xls', 'dslx', 'stdlib')
+    );
+  }
+  for (const cand of stdlibCandidates) {
+    try {
+      if (fs.existsSync(cand) && fs.statSync(cand).isDirectory() && fs.existsSync(path.join(cand, 'std.x'))) {
+        stdlibDir = path.resolve(cand);
+        break;
+      }
+    } catch (_) {}
+  }
 
   return {
     rootDir,
+    stdlibDir,
     interpreter,
     irConverter,
     opt,
@@ -457,7 +484,7 @@ function resolveXlsToolchain(configuredPath = '') {
     dslxFmt,
     dslxLs,
     foundCore: Boolean(irConverter && opt && codegen),
-    foundAny: Boolean(interpreter || irConverter || opt || codegen)
+    foundAny: Boolean(interpreter || irConverter || opt || codegen || dslxLs)
   };
 }
 
@@ -612,7 +639,8 @@ function generateVerilatorHarnessForXlsVerilog(verilogText, preferredTop = '', {
   if (!parsed) return null;
 
   const { moduleName, ports } = parsed;
-  const tbName = `tb_${moduleName}`;
+  const safeMod = moduleName.replace(/^_+/, '').replace(/__+/g, '_') || 'xls_top';
+  const tbName = `tb_${safeMod}`;
   const clkPort = ports.find(p => p.direction === 'input' && /^(clk|clock)$/i.test(p.name));
   const rstPort = ports.find(p => p.direction === 'input' && /^(rst|reset|rst_n|reset_n)$/i.test(p.name));
   const dataInputs = ports.filter(p => p.direction === 'input' && p !== clkPort && p !== rstPort);

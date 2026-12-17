@@ -156,5 +156,5 @@ test('HdlDiagnosticsManager, extension.js, and webviews wire 0.9.0 performance o
   assert.match(fsmJs, /scheduleTransform/, 'fsmWebview.js should coalesce transforms with rAF');
 
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'));
-  assert.match(pkg.version, /^0\.9\.\d+$/);
+  assert.match(pkg.version, /^\d+\.\d+\.\d+$/);
 });
