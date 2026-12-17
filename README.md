@@ -27,6 +27,7 @@
 - **Clutter Controls & Live Sync:** Toggle **Hover Labels** (hide transition signal names until hovering a wire), **Conditions**, **Comments**, **Self-loops**, auto-refresh on file save, and **Export SVG**.
 
 ### Full-Featured HDL Editing & Code Navigation
+- **Hover-Over Number Base Conversion:** Hover over any static numeric literal (`16'h029A`, `8'sb1111_1110`, `x"DEAD_BEEF"`, `16#29A#`, `0x1A2B`, `666`) or static `parameter` / `localparam` / `generic` / `constant` / `#define` expression (including nested references and `$clog2(...)`) to inspect its value simultaneously in **Hex**, **Decimal**, **Unsigned**, **Octal**, and **Binary**.
 - **Full Syntax Highlighting (Latest IEEE Standards):**
   - SystemVerilog (up to IEEE 1800-2023): `always_ff/comb/latch`, `interface`/`modport`, `class`/`extends`/`implements`, `typedef`/`struct`/`enum`/`union`, SVA assertions, `covergroup`, UVM macros, and preprocessor directives.
   - Verilog (IEEE 1364-1995/2001/2005).

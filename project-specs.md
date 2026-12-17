@@ -375,6 +375,8 @@ node generate-fixtures.js  # refresh fixtures from real Yosys/slang/GHDL elabora
    - `src/pipelinecSupport.js` is the pure (no-`vscode`) module for dedicated + content-aware `.c`/`.h`/`.pc` & `.py`/`.pyp` detection, symbol/port/call-hierarchy extraction, compiler resolution (`pypelinec`/`pipelinec`), env setup (`OSS_CAD_SUITE` + `PYTHONPATH`), compile/sim command builders (`--comb` / `autopipeline`, `native` / `verilator` / `ghdl` / `cxxrtl` / `cocotb` / `modelsim`), and generated HDL/waveform discovery.
    - `syntaxes/pipelinec.tmLanguage.json`, `syntaxes/pipelinec.injection.tmLanguage.json` (`injectTo: source.c, source.cpp`), `syntaxes/pypeline.tmLanguage.json`, and `syntaxes/pypeline.injection.tmLanguage.json` (`injectTo: source.python`) provide highlighting without overriding ordinary C/Python files.
    - `scripts/install-pipelinec.sh` and `scripts/install-pipelinec.ps1` provide one-click installation wired through `src/toolchainInstaller.js` and `src/sidebarViews.js`.
+11. **Hover-Over Number Base Conversion (`v0.11.2`):**
+   - `src/numberHover.js` is a pure (no-`vscode`) module implementing multi-language numeric literal parsing (SV/Verilog, VHDL, C/PipelineC, Python/Pypeline), a safe `BigInt` recursive-descent static constant expression evaluator (supporting nested `parameter`/`localparam`/`generic`/`constant`/`#define` references and `$clog2`), and Hex/Decimal/Unsigned/Octal/Binary Markdown hover formatting wired into `registerHoverProvider` in `src/hdlLanguageFeatures.js`.
 
 ---
 

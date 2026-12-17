@@ -4,6 +4,11 @@ const path = require('path');
 const vscode = require('vscode');
 const { isVhdlFile, SV_EXTS, VHDL_EXTS } = require('./hdlIndex');
 const { detectPypelinecKind } = require('./pipelinecSupport');
+const {
+  extractNumberLiteralAtPosition,
+  resolveStaticSymbolValue,
+  formatNumberHoverMarkdown
+} = require('./numberHover');
 
 const HDL_SELECTOR = [
   { language: 'systemverilog', scheme: 'file' },
@@ -477,6 +482,19 @@ function registerHdlLanguageFeatures(context, index) {
       const docKind = getDocKind(doc);
       if (!docKind) return null;
       index.ensureProjectIndexed(doc.uri.fsPath);
+
+      // 1. Static numeric literal hover (Hex / Decimal / Unsigned / Octal / Binary)
+      const lineText = doc.lineAt(position.line).text;
+      const lit = extractNumberLiteralAtPosition(lineText, position.character);
+      if (lit) {
+        const md = new vscode.MarkdownString(formatNumberHoverMarkdown(lit.parsed));
+        const range = new vscode.Range(
+          new vscode.Position(position.line, lit.startCol),
+          new vscode.Position(position.line, lit.endCol)
+        );
+        return new vscode.Hover(md, range);
+      }
+
       const info = getWordAndScopeAt(doc, position);
       if (!info) return null;
       const isVhdl = docKind === 'vhdl';
@@ -497,6 +515,13 @@ function registerHdlLanguageFeatures(context, index) {
       if (d.container) meta.push(`in \`${d.container}\``);
       meta.push(`\`${rel}:${d.line + 1}\``);
       md.appendMarkdown(meta.join(' · '));
+
+      // 2. Append static numeric base conversions for parameters / generics / constants / macros
+      const staticVal = resolveStaticSymbolValue(d, index, { currentFile: doc.uri.fsPath, isVhdl });
+      if (staticVal) {
+        md.appendMarkdown('\n\n' + formatNumberHoverMarkdown(staticVal, { heading: '**Static Value**' }));
+      }
+
       if (d.doc) {
         md.appendMarkdown('\n\n' + d.doc);
       }

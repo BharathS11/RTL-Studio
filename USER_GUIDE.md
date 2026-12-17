@@ -242,6 +242,10 @@ RTLStudio extracts and visualizes Finite State Machines directly from **VHDL**, 
 - **Compilation & Schematics:** Use **RTLStudio: PipelineC/Pypeline — Compile to VHDL/Verilog** (`rtlStudio.pipelinecCompile`) or **Open Generated Schematic** (`rtlStudio.pipelinecOpenSchematic`) to compile in `comb` (`--comb`) or `autopipeline` mode (`rtlStudio.pipelinecMode`) and open the generated top-level HDL in RTLStudio's interactive block diagram.
 - **Simulation & Waveforms:** Run **Simulate** or **Simulate + Waveform** from CodeLenses, **Testbenches**, **Hierarchy**, **Tasks**, or the editor title bar. Choose `auto`, `native` (Pypeline Python sim), `verilator`, `ghdl`, `cxxrtl`, `cocotb`, or `modelsim` via `rtlStudio.pipelinecSimBackend`. Generated `.fst`/`.vcd` waveforms are recorded in **Testbenches - Output** and auto-opened in **VaporView** when `rtlStudio.pipelinecAutoOpenWaveform` is enabled.
 
+### Hover-Over Number Base Conversion (`v0.11.2`)
+- Hover over any static numeric literal across SystemVerilog, Verilog, VHDL, PipelineC, or Pypeline (`16'h029A`, `8'sb1111_1110`, `x"DEAD_BEEF"`, `16#29A#`, `0x1A2B`, `0o755`, `666`) to view its live **Hex**, **Decimal**, **Unsigned**, **Octal**, and **Binary** representations.
+- Hover over static `parameter`, `localparam`, `generic`, `constant`, `enum`, or `#define` symbols to automatically evaluate static constant expressions (including nested references and `$clog2(...)`) and display their base conversions directly inside the hover popup.
+
 ---
 
 ## 8. Troubleshooting

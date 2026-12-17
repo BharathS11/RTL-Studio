@@ -713,62 +713,90 @@ function elaborateModule({ yosysPath, targetFile, topModule, logger, toolchain, 
       execFile(yosysPath, args, opts, (err, stdout, stderr) => res({ err, stdout, stderr }));
     });
 
+    const runFrontEnd = async (candidateFiles) => {
+      const fArgs = candidateFiles.map(yosysQuote).join(' ');
+      if (vhdlMode) {
+        const vhdlStd = ghdlStdFlag(languageStandards);
+        const ghdlExtraPart = ghdlExtraStr ? ` ${ghdlExtraStr}` : '';
+        const yosysScript = [
+          `ghdl ${vhdlStd} -fsynopsys --no-formal${ghdlExtraPart} ${fArgs} -e ${yosysQuote(modName)}`,
+          `hierarchy -check`,
+          `proc`,
+          `opt_clean`,
+          `tee -q -o ${yosysQuote(tmpStatJson)} stat -json`,
+          `write_json ${yosysQuote(tmpJson)}`
+        ].join('; ');
+        if (logger) logger.cmd(yosysPath, ['-m', 'ghdl', ...yosysExtra, '-p', `"${yosysScript}"`], projectRoot);
+        return runYosys(['-m', 'ghdl', ...yosysExtra, '-p', yosysScript], execOpts);
+      }
+
+      const slangStd = slangStdValue(candidateFiles, languageStandards);
+      const slangExtraPart = slangExtraStr ? ` ${slangExtraStr}` : '';
+      const slangScript = [
+        `read_slang --std ${slangStd} --keep-hierarchy --allow-toplevel-iface-ports --ignore-timing --ignore-initial --ignore-assertions${slangExtraPart} --top ${yosysQuote(modName)} ${fArgs}`,
+        `hierarchy -top ${yosysQuote(modName)}`,
+        `proc`,
+        `opt_clean`,
+        `tee -q -o ${yosysQuote(tmpStatJson)} stat -json`,
+        `blackbox ${yosysQuote(modName)} %n`,
+        `write_json ${yosysQuote(tmpJson)}`
+      ].join('; ');
+
+      if (logger) logger.cmd(yosysPath, [...yosysExtra, '-p', `"${slangScript}"`], projectRoot);
+      let res = await runYosys([...yosysExtra, '-p', slangScript], execOpts);
+
+      // On Linux / some OSS CAD Suite builds, read_slang is a loadable plugin (-m slang)
+      if (res.err && /No such command:\s*read_slang/i.test((res.stderr || '') + (res.stdout || ''))) {
+        if (logger) logger.info('read_slang not built-in; retrying with yosys -m slang…');
+        if (logger) logger.cmd(yosysPath, ['-m', 'slang', ...yosysExtra, '-p', `"${slangScript}"`], projectRoot);
+        res = await runYosys(['-m', 'slang', ...yosysExtra, '-p', slangScript], execOpts);
+      }
+
+      // If slang plugin is not installed in this Yosys build, fall back to built-in read_verilog
+      if (res.err && /No such command:\s*read_slang|Can't load module/i.test((res.stderr || '') + (res.stdout || ''))) {
+        const readCmd = hasSystemVerilogFiles(candidateFiles) ? 'read_verilog -sv' : 'read_verilog';
+        const verilogScript = [
+          `${readCmd} ${fArgs}`,
+          `hierarchy -check -top ${yosysQuote(modName)}`,
+          `proc`,
+          `opt_clean`,
+          `tee -q -o ${yosysQuote(tmpStatJson)} stat -json`,
+          `blackbox ${yosysQuote(modName)} %n`,
+          `write_json ${yosysQuote(tmpJson)}`
+        ].join('; ');
+        if (logger) logger.info(`yosys slang plugin unavailable; falling back to ${readCmd}…`);
+        if (logger) logger.cmd(yosysPath, [...yosysExtra, '-p', `"${verilogScript}"`], projectRoot);
+        res = await runYosys([...yosysExtra, '-p', verilogScript], execOpts);
+      }
+      return res;
+    };
+
     (async () => {
       try {
-        let result;
-        if (vhdlMode) {
-          // Default invocation is `ghdl --std=08 -fsynopsys`; -fsynopsys enables the legacy
-          // Synopsys packages (std_logic_arith/_unsigned/_signed) used by Quartus/Altera VHDL.
-          const vhdlStd = ghdlStdFlag(languageStandards);
-          const ghdlExtraPart = ghdlExtraStr ? ` ${ghdlExtraStr}` : '';
-          const yosysScript = [
-            `ghdl ${vhdlStd} -fsynopsys --no-formal${ghdlExtraPart} ${fileArgs} -e ${yosysQuote(modName)}`,
-            `hierarchy -check`,
-            `proc`,
-            `opt_clean`,
-            `tee -q -o ${yosysQuote(tmpStatJson)} stat -json`,
-            `write_json ${yosysQuote(tmpJson)}`
-          ].join('; ');
-          if (logger) logger.cmd(yosysPath, ['-m', 'ghdl', ...yosysExtra, '-p', `"${yosysScript}"`], projectRoot);
-          result = await runYosys(['-m', 'ghdl', ...yosysExtra, '-p', yosysScript], execOpts);
-        } else {
-          const slangStd = slangStdValue(files, languageStandards);
-          const slangExtraPart = slangExtraStr ? ` ${slangExtraStr}` : '';
-          const slangScript = [
-            `read_slang --std ${slangStd} --keep-hierarchy --allow-toplevel-iface-ports --ignore-timing --ignore-initial --ignore-assertions${slangExtraPart} --top ${yosysQuote(modName)} ${fileArgs}`,
-            `hierarchy -top ${yosysQuote(modName)}`,
-            `proc`,
-            `opt_clean`,
-            `tee -q -o ${yosysQuote(tmpStatJson)} stat -json`,
-            `blackbox ${yosysQuote(modName)} %n`,
-            `write_json ${yosysQuote(tmpJson)}`
-          ].join('; ');
+        let result = await runFrontEnd(effectiveFiles);
 
-          if (logger) logger.cmd(yosysPath, [...yosysExtra, '-p', `"${slangScript}"`], projectRoot);
-          result = await runYosys([...yosysExtra, '-p', slangScript], execOpts);
-
-          // On Linux / some OSS CAD Suite builds, read_slang is a loadable plugin (-m slang)
-          if (result.err && /No such command:\s*read_slang/i.test((result.stderr || '') + (result.stdout || ''))) {
-            if (logger) logger.info('read_slang not built-in; retrying with yosys -m slang…');
-            if (logger) logger.cmd(yosysPath, ['-m', 'slang', ...yosysExtra, '-p', `"${slangScript}"`], projectRoot);
-            result = await runYosys(['-m', 'slang', ...yosysExtra, '-p', slangScript], execOpts);
+        // If full-project elaboration failed (e.g. an unrelated sibling file in the same
+        // directory has a syntax error), retry with just the target file (+ packages/stubs).
+        if (result.err && files.length > 1) {
+          const absTarget = path.resolve(targetFile);
+          const pkgAndIf = files.filter(f => {
+            const b = path.basename(f).toLowerCase();
+            return path.resolve(f) !== absTarget && (b.includes('_pkg') || b.includes('pkg_') || b.endsWith('_if.sv'));
+          });
+          const isolatedSets = [];
+          if (pkgAndIf.length > 0) {
+            isolatedSets.push([...pkgAndIf, absTarget, ...(vhdlStubs.stubFile ? [vhdlStubs.stubFile] : [])]);
           }
-
-          // If slang plugin is not installed in this Yosys build, fall back to built-in read_verilog
-          if (result.err && /No such command:\s*read_slang|Can't load module/i.test((result.stderr || '') + (result.stdout || ''))) {
-            const readCmd = hasSystemVerilogFiles(files) ? 'read_verilog -sv' : 'read_verilog';
-            const verilogScript = [
-              `${readCmd} ${fileArgs}`,
-              `hierarchy -check -top ${yosysQuote(modName)}`,
-              `proc`,
-              `opt_clean`,
-              `tee -q -o ${yosysQuote(tmpStatJson)} stat -json`,
-              `blackbox ${yosysQuote(modName)} %n`,
-              `write_json ${yosysQuote(tmpJson)}`
-            ].join('; ');
-            if (logger) logger.info(`yosys slang plugin unavailable; falling back to ${readCmd}…`);
-            if (logger) logger.cmd(yosysPath, [...yosysExtra, '-p', `"${verilogScript}"`], projectRoot);
-            result = await runYosys([...yosysExtra, '-p', verilogScript], execOpts);
+          isolatedSets.push([absTarget, ...(vhdlStubs.stubFile ? [vhdlStubs.stubFile] : [])]);
+          for (const iso of isolatedSets) {
+            if (logger) logger.info(`Retrying ${modName} with isolated target file (ignoring unrelated sibling errors)…`);
+            try { fs.unlinkSync(tmpJson); } catch (_) {}
+            try { fs.unlinkSync(tmpStatJson); } catch (_) {}
+            const retryRes = await runFrontEnd(iso);
+            if (!retryRes.err) {
+              result = retryRes;
+              break;
+            }
           }
         }
 
@@ -801,7 +829,7 @@ function elaborateModule({ yosysPath, targetFile, topModule, logger, toolchain, 
           try {
             const slangPath = toolPaths.resolveToolPath('slang', tc.slang, yosysPath);
             if (logger) logger.cmd(slangPath, ['--ast-json', '-', '--top', modName, ...getCompileArgs('slang', toolArgs), ...effectiveFiles], projectRoot);
-            const tbGraph = await elaborateTestbenchWithSlang({
+            let tbGraph = await elaborateTestbenchWithSlang({
               yosysPath,
               targetFile,
               topModule: modName,
@@ -813,6 +841,24 @@ function elaborateModule({ yosysPath, targetFile, topModule, logger, toolchain, 
               stubFile: vhdlStubs.stubFile,
               stubOriginMap: vhdlStubs.stubOriginMap
             });
+            const isEmptyTb = tbGraph.topPorts.length === 0 && tbGraph.blocks.length === 0 && tbGraph.nets.length === 0;
+            if (isEmptyTb && files.length > 1) {
+              tbGraph = await elaborateTestbenchWithSlang({
+                yosysPath,
+                targetFile,
+                topModule: modName,
+                files: [path.resolve(targetFile)],
+                projectRoot,
+                slangPath: tc.slang,
+                languageStandards,
+                toolArgs,
+                stubFile: vhdlStubs.stubFile,
+                stubOriginMap: vhdlStubs.stubOriginMap
+              });
+            }
+            if (tbGraph.topPorts.length === 0 && tbGraph.blocks.length === 0 && tbGraph.nets.length === 0) {
+              throw new Error('Slang AST produced an empty graph (check for syntax errors in the source file).');
+            }
             tbGraph.layout = await computeDotLandscapeLayout(tbGraph, yosysPath, tc.dot);
             tbGraph.stats = computeFallbackStats(tbGraph, 'slang-ast');
             if (logger) logger.info(`Elaborated testbench ${modName} in ${Date.now() - t0}ms (${tbGraph.blocks.length} blocks, ${tbGraph.nets.length} nets)`);

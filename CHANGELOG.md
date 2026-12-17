@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.11.2 — Number Base Conversion Hover & Isolated Schematic Retry
+- **Hover-Over Number Base Conversion (`src/numberHover.js`, `src/hdlLanguageFeatures.js`):**
+  - Hovering over any static numeric literal across SystemVerilog, Verilog, VHDL, PipelineC, and Pypeline (e.g. `16'h029A`, `8'sb1111_1110`, `32'd666`, `x"DEAD_BEEF"`, `16#29A#`, `0x1A2B`, `0o755`, `-42`, `666`) displays a conversion table showing **Hex**, **Decimal**, **Unsigned**, **Octal**, and **Binary** (with bit width, signedness, and nibble grouping).
+  - Hovering over static `parameter`, `localparam`, `generic`, `constant`, `enum`, or `#define` symbols evaluates their constant expressions (including nested parameter references, bitwise/arithmetic operators, and `$clog2(...)`) and appends the live **Hex / Decimal / Unsigned / Octal / Binary** table to the hover tooltip.
+- **Fix (Sibling Syntax Error Breaking Valid Module Schematics, `src/yosysRunner.js`):** When full-directory elaboration fails because an unrelated sibling file in the same folder has a syntax error (e.g. a missing semicolon in `rtl_0.sv` while opening `test_q_rtl_1` in `rtl_1.sv`), `elaborateModule()` now automatically retries Yosys with just the target file (+ packages/interfaces/stubs) before falling back, and guards against silently rendering empty `(0 blocks, 0 nets)` fallback graphs on syntax errors.
+- **Tests:** Added `test/numberHover.test.js` covering multi-language literal parsing, identifier/float exclusion, signed/unsigned base formatting, static parameter/generic/constant/macro expression evaluation, and isolated target-file schematic elaboration with a broken sibling file.
+
 ## 0.11.1 — Auto-Detect Python 3.10+ for Pypeline & PipelineC
 - **Fix (Python 3.10+ Auto-Discovery on macOS/Linux, `src/verificationRunners.js`, `src/pipelinecSupport.js`, `src/extension.js`):** Pypeline uses Python 3.10+ union type annotations (`bool | None`), which fail with `TypeError: unsupported operand type(s) for |: 'type' and 'NoneType'` when GUI-launched VS Code resolves bare `python3` to Apple's `/usr/bin/python3` (3.9.6). `resolvePythonBinary(..., { minMinor: 10 })` now probes Homebrew (`/opt/homebrew/bin/python3`), `/usr/local/bin/python3`, Python.org framework, Conda, pyenv, and versioned `python3.13`–`python3.10` binaries, and `buildPipelinecEnv()` prepends the resolved Python directory to `PATH` so both Pypeline native simulation and `#!/usr/bin/env python3` CLI invocations (`pypelinec`/`pipelinec`) run on Python 3.10+.
 
