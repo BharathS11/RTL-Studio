@@ -2790,7 +2790,14 @@ function activate(context) {
       await openPipelinecGeneratedSchematic(filePath, topModule);
     }),
     vscode.commands.registerCommand('rtlStudio.installXls', async () => {
-      await runStandaloneToolInstaller(context, 'xls', logger);
+      await runStandaloneToolInstaller(context, 'xls', {
+        logger,
+        onConfigured: async (xlsPath) => {
+          projectManager.updateSettings({ xlsPath });
+          configProvider.refresh();
+          await startExternalLspsIfEnabled().catch(() => {});
+        }
+      });
     }),
     vscode.commands.registerCommand('rtlStudio.xlsFullFlow', async (arg) => {
       const { filePath, topModule } = resolveXlsTarget(arg);
@@ -3064,7 +3071,7 @@ function activate(context) {
 
   // --- v0.10.0 Track 2: Built-In Read-Only MCP Server (127.0.0.1) ---
   const buildMcpRouter = () => new McpRouter({
-    serverVersion: '0.12.0',
+    serverVersion: '0.12.1',
     workspaceRoots: [primaryRoot, ...projectManager.getResolvedSourceFolders().map(sf => sf.absPath)].filter(Boolean),
     handlers: {
       rtl_list_projects: async () => ({

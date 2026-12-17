@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.12.1 — Fix Google XLS Installer Output Logging & macOS Bazel Build Fallback
+- **Fix (Missing Output Channel Logs During XLS Install, `src/extension.js`):** Passed `{ logger, onConfigured }` instead of raw `logger` to `runStandaloneToolInstaller(context, 'xls', ...)` so installer commands, live progress, and errors stream directly to **Output → RTL Studio** and automatically refresh settings/LSP on completion.
+- **Fix (macOS Support in `scripts/install-xls.sh`):** Google XLS only publishes prebuilt `linux-x64.tar.gz` tarballs on GitHub Releases. `scripts/install-xls.sh` now prepends `/opt/homebrew/bin:/usr/local/bin` to `PATH`, creates `xls/` inside the selected folder, uses redirect-based tag resolution on Linux to avoid GitHub API rate limits, falls back on macOS/Linux-arm64 to building the 6 core XLS binaries (`interpreter_main`, `ir_converter_main`, `opt_main`, `codegen_main`, `dslx_fmt`, `dslx_ls`) from source via `bazelisk` (auto-installing `bazelisk` via Homebrew when available), and prints errors to `stderr` so failure reasons appear in VS Code notifications.
+- **Tests:** Added regression test in `test/xlsSupport.test.js` verifying `rtlStudio.installXls` passes `{ logger }` to `runStandaloneToolInstaller`.
+
 ## 0.12.0 — Google XLS / DSLX Language, Unified Synthesis, Schematic & Waveform Simulation Flow
 - **DSLX Language Support (`src/xlsSupport.js`, `syntaxes/dslx.tmLanguage.json`, `language-configuration-dslx.json`, `src/hdlIndex.js`, `src/hdlLanguageFeatures.js`, `src/numberHover.js`):**
   - Added full TextMate syntax highlighting and language configuration for **Google XLS DSLX** (`.x`), covering keywords (`fn`, `proc`, `pub`, `chan`, `spawn`, `recv`, `send`, `join`, `struct`, `enum`, `impl`, `trait`, `match`, `for`, `unroll_for`, `const_assert`, `assert_eq`, `trace_fmt`), attributes (`#[test]`, `#[test_proc]`, `#[quickcheck]`), arbitrary-width integer types (`uN[W]`, `sN[W]`, `bits[W]`, `u1`–`u64`, `s1`–`s64`), and typed numeric literals (`u32:0xFF`, `s8:-2`, `uN[12]:0b1010`).

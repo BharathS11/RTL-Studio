@@ -280,10 +280,10 @@ test('numberHover parses DSLX typed numeric literals', () => {
   assert.equal(bin.width, 12);
 });
 
-test('package.json and DSLX grammar/config files are valid for v0.12.0', () => {
+test('package.json and DSLX grammar/config files are valid for v0.12.1', () => {
   const root = path.join(__dirname, '..');
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '0.12.0');
+  assert.equal(pkg.version, '0.12.1');
   assert.ok(pkg.contributes.languages.some(l => l.id === 'dslx' && l.extensions.includes('.x')));
   assert.ok(pkg.contributes.grammars.some(g => g.language === 'dslx'));
   assert.ok(pkg.contributes.commands.some(c => c.command === 'rtlStudio.xlsFullFlow'));
@@ -296,4 +296,10 @@ test('package.json and DSLX grammar/config files are valid for v0.12.0', () => {
   assert.equal(grammar.scopeName, 'source.dslx');
   const langCfg = JSON.parse(fs.readFileSync(path.join(root, 'language-configuration-dslx.json'), 'utf8'));
   assert.ok(langCfg.comments && langCfg.comments.lineComment === '//');
+});
+
+test('extension.js passes { logger } options object to runStandaloneToolInstaller for xls', () => {
+  const extSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'extension.js'), 'utf8');
+  assert.ok(extSrc.includes("runStandaloneToolInstaller(context, 'xls', {"));
+  assert.ok(!extSrc.includes("runStandaloneToolInstaller(context, 'xls', logger)"));
 });

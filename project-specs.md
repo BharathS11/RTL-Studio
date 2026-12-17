@@ -1,6 +1,6 @@
 # RTLStudio — Project Overview & Detailed Design Specification
 
-> **Purpose:** Self-contained engineering handoff and architecture specification for any AI agent or developer taking over work on **RTLStudio**. Reading this document provides everything needed to understand the project from its initial release (`0.1.0`) to the current state (`0.12.0`), locate all files, understand dependencies and dataflows, run tests, avoid known pitfalls, and ship new releases.
+> **Purpose:** Self-contained engineering handoff and architecture specification for any AI agent or developer taking over work on **RTLStudio**. Reading this document provides everything needed to understand the project from its initial release (`0.1.0`) to the current state (`0.12.1`), locate all files, understand dependencies and dataflows, run tests, avoid known pitfalls, and ship new releases.
 
 ---
 
@@ -15,7 +15,7 @@
 | **Git Remote** | `https://github.com/fpga2K/RTL-Studio.git` (branch: `main`) |
 | **License** | MIT |
 | **VS Code Engine** | `^1.80.0` |
-| **Current Version** | `0.12.0` |
+| **Current Version** | `0.12.1` |
 | **Runtime npm Dependencies** | **Zero** (no `dependencies` or `node_modules`; pure Node.js built-ins + `vscode` API) |
 | **Extension Dependency** | `lramseyer.vaporview` (for `.fst`, `.vcd`, `.ghw` waveform viewing) |
 
@@ -34,7 +34,7 @@ RTLStudio is a VS Code HDL IDE extension with interactive block diagrams and FSM
 
 ---
 
-## 2. Release Evolution (`0.1.0` to `0.12.0`)
+## 2. Release Evolution (`0.1.0` to `0.12.1`)
 
 - **v0.1.0 — Initial Release:** Yosys `read_slang` RTL schematic viewer with bidirectional source-code cross-probing.
 - **v0.2.0 — Landscape Flow & IEEE Symbols:** Graphviz `dot` (`rankdir=LR`) layout, IEEE gate symbols (`AND`, `OR`, `XOR`/`XNOR`, `NOT`, `BUF`, `MUX`, `DFF`, ALU/comparators), Yosys-style port flags, **Hide clk/rst** toggle.
