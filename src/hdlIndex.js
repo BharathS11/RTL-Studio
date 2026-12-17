@@ -11,10 +11,16 @@ const {
   parsePipelinecFile,
   parsePypelineFile
 } = require('./pipelinecSupport');
+const {
+  DSLX_EXTS,
+  isDslxFile,
+  maskDslxComments,
+  parseDslxFile
+} = require('./xlsSupport');
 
 const SV_EXTS = new Set(['.sv', '.svh', '.sva', '.svp', '.v', '.vh', '.vl']);
 const VHDL_EXTS = new Set(['.vhd', '.vhdl', '.vho', '.vht']);
-const ALL_HDL_EXTS = new Set([...SV_EXTS, ...VHDL_EXTS, ...PIPELINEC_DEDICATED_EXTS, ...PYPELINE_DEDICATED_EXTS]);
+const ALL_HDL_EXTS = new Set([...SV_EXTS, ...VHDL_EXTS, ...PIPELINEC_DEDICATED_EXTS, ...PYPELINE_DEDICATED_EXTS, ...DSLX_EXTS]);
 
 const SV_KEYWORDS = new Set([
   'module', 'endmodule', 'interface', 'endinterface', 'package', 'endpackage',
@@ -649,19 +655,23 @@ class HdlProjectIndex {
       if (meta.size !== undefined) existing.size = meta.size;
       return false;
     }
-    const pKind = detectPypelinecKind(abs, text);
-    const isVhdl = !pKind && isVhdlFile(abs);
-    const parsed = pKind === 'pipelinec'
-      ? parsePipelinecFile(abs, text)
-      : pKind === 'pypeline'
-        ? parsePypelineFile(abs, text)
-        : isVhdl
-          ? parseVhdlFile(abs, text)
-          : parseSvFile(abs, text);
+    const dslx = isDslxFile(abs);
+    const pKind = dslx ? null : detectPypelinecKind(abs, text);
+    const isVhdl = !dslx && !pKind && isVhdlFile(abs);
+    const parsed = dslx
+      ? parseDslxFile(abs, text)
+      : pKind === 'pipelinec'
+        ? parsePipelinecFile(abs, text)
+        : pKind === 'pypeline'
+          ? parsePypelineFile(abs, text)
+          : isVhdl
+            ? parseVhdlFile(abs, text)
+            : parseSvFile(abs, text);
     this.fileData.set(abs, {
       ...parsed,
       text,
       isVhdl,
+      isDslx: dslx,
       isPipelinec: pKind === 'pipelinec',
       isPypeline: pKind === 'pypeline',
       mtimeMs: meta.mtimeMs !== undefined ? meta.mtimeMs : (existing ? existing.mtimeMs : 0),
@@ -700,6 +710,7 @@ class HdlProjectIndex {
       name === 'xsim.dir' ||
       name === 'oss-cad-suite' ||
       name === 'pipelinec_output' ||
+      name === 'xls_output' ||
       name === '__pycache__' ||
       name.endsWith('.sim') ||
       name.endsWith('.cache') ||
@@ -846,11 +857,13 @@ class HdlProjectIndex {
 
     for (const [filePath, data] of targets) {
       if (!data) continue;
-      const masked = data.isPipelinec
-        ? maskCComments(data.text)
-        : data.isPypeline
-          ? maskPyComments(data.text)
-          : maskCommentsAndStrings(data.text, data.isVhdl);
+      const masked = data.isDslx
+        ? maskDslxComments(data.text)
+        : data.isPipelinec
+          ? maskCComments(data.text)
+          : data.isPypeline
+            ? maskPyComments(data.text)
+            : maskCommentsAndStrings(data.text, data.isVhdl);
       const lines = masked.split(/\r?\n/);
       for (let lineIdx = 0; lineIdx < lines.length; lineIdx++) {
         re.lastIndex = 0;
@@ -875,9 +888,11 @@ module.exports = {
   isVhdlFile,
   isPipelinecFile,
   isPypelineFile,
+  isDslxFile,
   maskCommentsAndStrings,
   SV_EXTS,
   VHDL_EXTS,
   PIPELINEC_DEDICATED_EXTS,
-  PYPELINE_DEDICATED_EXTS
+  PYPELINE_DEDICATED_EXTS,
+  DSLX_EXTS
 };

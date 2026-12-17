@@ -1,6 +1,6 @@
 # RTLStudio User Guide
 
-**RTLStudio** is a Visual Studio Code extension for **SystemVerilog (IEEE 1800-2023)**, **Verilog (IEEE 1364-2005)**, and **VHDL (IEEE 1076-2019)** development. It combines HDL code navigation, real-time compiler linting (`slang` and `ghdl`), project and library management, interactive RTL/testbench block diagrams (`yosys` + `dot`) with cell/gate-count statistics, an interactive Finite State Machine (FSM) diagram viewer, testbench checks, and `.fst` waveform viewing (**VaporView**).
+**RTLStudio** is a Visual Studio Code extension for **SystemVerilog (IEEE 1800-2023)**, **Verilog (IEEE 1364-2005)**, **VHDL (IEEE 1076-2019)**, **PipelineC**, **Pypeline**, and **Google XLS (DSLX)** development. It combines HDL code navigation, real-time compiler linting (`slang` and `ghdl`), project and library management, interactive RTL/testbench block diagrams (`yosys` + `dot`) with cell/gate-count statistics, an interactive Finite State Machine (FSM) diagram viewer, testbench checks, and `.fst` waveform viewing (**VaporView**).
 
 ---
 
@@ -243,8 +243,14 @@ RTLStudio extracts and visualizes Finite State Machines directly from **VHDL**, 
 - **Simulation & Waveforms:** Run **Simulate** or **Simulate + Waveform** from CodeLenses, **Testbenches**, **Hierarchy**, **Tasks**, or the editor title bar. Choose `auto`, `native` (Pypeline Python sim), `verilator`, `ghdl`, `cxxrtl`, `cocotb`, or `modelsim` via `rtlStudio.pipelinecSimBackend`. Generated `.fst`/`.vcd` waveforms are recorded in **Testbenches - Output** and auto-opened in **VaporView** when `rtlStudio.pipelinecAutoOpenWaveform` is enabled.
 
 ### Hover-Over Number Base Conversion (`v0.11.2`)
-- Hover over any static numeric literal across SystemVerilog, Verilog, VHDL, PipelineC, or Pypeline (`16'h029A`, `8'sb1111_1110`, `x"DEAD_BEEF"`, `16#29A#`, `0x1A2B`, `0o755`, `666`) to view its live **Hex**, **Decimal**, **Unsigned**, **Octal**, and **Binary** representations.
+- Hover over any static numeric literal across SystemVerilog, Verilog, VHDL, PipelineC, Pypeline, or DSLX (`16'h029A`, `8'sb1111_1110`, `x"DEAD_BEEF"`, `16#29A#`, `u32:0xFF`, `s8:-2`, `0x1A2B`, `0o755`, `666`) to view its live **Hex**, **Decimal**, **Unsigned**, **Octal**, and **Binary** representations.
 - Hover over static `parameter`, `localparam`, `generic`, `constant`, `enum`, or `#define` symbols to automatically evaluate static constant expressions (including nested references and `$clog2(...)`) and display their base conversions directly inside the hover popup.
+
+### Google XLS / DSLX Workflow (`v0.12.0`)
+- **Installation:** Click **Install Google XLS (DSLX)** in **Tools & Configuration** (or run **RTLStudio: Install Google XLS (DSLX)**) to download the latest Google XLS release binaries (`ir_converter_main`, `opt_main`, `codegen_main`, `interpreter_main`, `dslx_fmt`, `dslx_ls`) and save `rtlStudio.xlsPath` in Global Settings. Click **Verify Setup** to confirm detection.
+- **Single Unified Flow:** Click **Run Full XLS Flow** from the editor title bar, inline CodeLens above any `fn`/`proc`, **Hierarchy**, or **Tasks** to run the entire pipeline in one step: **DSLX → XLS IR → Opt IR → SystemVerilog/Verilog → Interactive Block Diagram → Verilator Waveform Simulation → VaporView**.
+- **DSLX Interpreter & Custom Testbenches:** Click **Run Test (Interpreter)** above any `#[test]` or `#[test_proc]` (or run it from **Testbenches**) to verify via `interpreter_main`. For waveform simulation, RTLStudio automatically picks up a sibling `*_tb.sv`/`tb_*.sv` if present, or generates a self-contained Verilator SystemVerilog stimulus harness dumping `.fst` waveforms to `<sim>/xls_output/<name>/`.
+- **Compiler, Synthesis & Simulation Settings:** Configure `rtlStudio.xlsGenerator` (`pipeline`/`combinational`), `rtlStudio.xlsDelayModel` (`unit`/`asap7`/`sky130`), `rtlStudio.xlsPipelineStages`, `rtlStudio.xlsClockPeriodPs`, `rtlStudio.xlsOptLevel`, `rtlStudio.xlsUseSystemVerilog`, `rtlStudio.xlsResetSignal`, `rtlStudio.xlsResetActiveLow`, `rtlStudio.xlsFlopInputs`, `rtlStudio.xlsFlopOutputs`, `rtlStudio.xlsEnableResourceSharing`, `rtlStudio.xlsCompareMode`, `rtlStudio.xlsSimCycles`, `rtlStudio.xlsAutoOpenWaveform`, `rtlStudio.dslxStdlibPath`, `rtlStudio.dslxLsPath`, `rtlStudio.xlsCompileArgs`, and `rtlStudio.xlsSimArgs` in **Settings → Extensions → RTLStudio**.
 
 ---
 

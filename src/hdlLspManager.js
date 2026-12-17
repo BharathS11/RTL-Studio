@@ -103,13 +103,13 @@ class HdlLspManager {
   }
 
   isLanguageServed(languageId) {
-    const key = languageId === 'vhdl' ? 'vhdl' : 'sv';
+    const key = languageId === 'vhdl' ? 'vhdl' : languageId === 'dslx' ? 'dslx' : 'sv';
     const client = this.clients.get(key);
     return Boolean(client && client.isReady());
   }
 
   getClientForLanguage(languageId) {
-    const key = languageId === 'vhdl' ? 'vhdl' : 'sv';
+    const key = languageId === 'vhdl' ? 'vhdl' : languageId === 'dslx' ? 'dslx' : 'sv';
     const client = this.clients.get(key);
     return client && client.isReady() ? client : null;
   }
@@ -120,7 +120,7 @@ class HdlLspManager {
       if (prev.isReady()) return prev;
       await prev.stop();
     }
-    const name = key === 'vhdl' ? 'vhdl_ls' : 'slang-server';
+    const name = key === 'vhdl' ? 'vhdl_ls' : key === 'dslx' ? 'dslx_ls' : 'slang-server';
     const client = new LspClient({
       name,
       command,

@@ -68,6 +68,17 @@ const {
   findPipelinecWaveforms
 } = require('./pipelinecSupport');
 const {
+  isDslxFile,
+  parseDslxFile,
+  resolveXlsToolchain,
+  buildXlsInterpreterArgs,
+  buildXlsIrConvertArgs,
+  buildXlsOptArgs,
+  buildXlsCodegenArgs,
+  generateVerilatorHarnessForXlsVerilog,
+  findXlsWaveforms
+} = require('./xlsSupport');
+const {
   ProjectsTreeProvider,
   FilesLibrariesTreeProvider,
   WatchersTreeProvider,
@@ -1078,7 +1089,7 @@ function activate(context) {
       if (isHdlFile(doc.uri.fsPath, txt)) {
         hdlIndex.indexFileText(doc.uri.fsPath, txt);
         hierarchyProvider.refresh();
-        if (!isPypelinecFile(doc.uri.fsPath, txt)) {
+        if (!isPypelinecFile(doc.uri.fsPath, txt) && !isDslxFile(doc.uri.fsPath)) {
           diagManager.scheduleLint(doc, 400, { isOpenEvent: true });
         }
       }
@@ -1118,7 +1129,7 @@ function activate(context) {
           hdlIndex.indexFileText(doc.uri.fsPath, doc.getText());
         }, 180);
         changeIndexTimers.set(key, timer);
-        if (!isPypelinecFile(doc.uri.fsPath, txt)) {
+        if (!isPypelinecFile(doc.uri.fsPath, txt) && !isDslxFile(doc.uri.fsPath)) {
           diagManager.scheduleLint(doc, 450, { isChangeEvent: true });
         }
       }
@@ -1135,7 +1146,7 @@ function activate(context) {
         }
         hdlIndex.indexFileText(doc.uri.fsPath, txt);
         hierarchyProvider.refresh();
-        if (!isPypelinecFile(doc.uri.fsPath, txt)) {
+        if (!isPypelinecFile(doc.uri.fsPath, txt) && !isDslxFile(doc.uri.fsPath)) {
           diagManager.scheduleLint(doc, 250);
         }
         if (fsmPanel && fsmSession && path.resolve(doc.uri.fsPath) === path.resolve(fsmSession.filePath)) {
@@ -1145,7 +1156,7 @@ function activate(context) {
       }
     }
   });
-  const watcher = vscode.workspace.createFileSystemWatcher('**/*.{sv,svh,sva,svp,v,vh,vl,vhd,vhdl,vho,vht,pc,pch,pipelinec,pyp,pypeline,c,h,py}');
+  const watcher = vscode.workspace.createFileSystemWatcher('**/*.{sv,svh,sva,svp,v,vh,vl,vhd,vhdl,vho,vht,pc,pch,pipelinec,pyp,pypeline,c,h,py,x}');
   watcher.onDidCreate((uri) => { hdlIndex.indexFileFromDisk(uri.fsPath); hierarchyProvider.refresh(); });
   watcher.onDidDelete((uri) => { hdlIndex.removeFile(uri.fsPath); hierarchyProvider.refresh(); });
 
@@ -1343,6 +1354,10 @@ function activate(context) {
 
   const openHierSchematicCmd = vscode.commands.registerCommand('rtlSchematic.openHierarchyItemSchematic', async (node) => {
     if (!node || !node.file) return;
+    if (isDslxFile(node.file)) {
+      await openDslxGeneratedSchematic(node.file, node.moduleType);
+      return;
+    }
     if (isPypelinecFile(node.file)) {
       await openPipelinecGeneratedSchematic(node.file, node.moduleType);
       return;
@@ -1361,11 +1376,15 @@ function activate(context) {
     const editor = vscode.window.activeTextEditor;
     const targetFile = (uri && uri.fsPath) || (editor && editor.document.uri.fsPath);
     if (!targetFile) {
-      vscode.window.showWarningMessage('Open a SystemVerilog/Verilog/VHDL/PipelineC/Pypeline file first.');
+      vscode.window.showWarningMessage('Open a SystemVerilog/Verilog/VHDL/PipelineC/Pypeline/DSLX file first.');
       return;
     }
     if (editor && editor.viewColumn) {
       sourceViewColumn = editor.viewColumn;
+    }
+    if (isDslxFile(targetFile)) {
+      await openDslxGeneratedSchematic(targetFile, null);
+      return;
     }
     if (isPypelinecFile(targetFile)) {
       await openPipelinecGeneratedSchematic(targetFile, null);
@@ -1623,8 +1642,399 @@ function activate(context) {
     }
   };
 
+  // --- Google XLS / DSLX (.x) Synthesis, Schematic, Interpreter & Verilator Waveform Flow ---
+  const getXlsConfig = () => {
+    const cfg = vscode.workspace.getConfiguration('rtlStudio');
+    const toolArgs = getToolArgs(projectManager);
+    return {
+      xlsPath: cfg.get('xlsPath', '') || '',
+      generator: cfg.get('xlsGenerator', 'pipeline') || 'pipeline',
+      delayModel: cfg.get('xlsDelayModel', 'unit') || 'unit',
+      pipelineStages: Number(cfg.get('xlsPipelineStages', 1)) || 1,
+      clockPeriodPs: Number(cfg.get('xlsClockPeriodPs', 0)) || 0,
+      optLevel: cfg.get('xlsOptLevel', 3),
+      useSystemVerilog: cfg.get('xlsUseSystemVerilog', true) !== false,
+      resetSignal: cfg.get('xlsResetSignal', 'rst'),
+      resetActiveLow: Boolean(cfg.get('xlsResetActiveLow', false)),
+      flopInputs: cfg.get('xlsFlopInputs', true) !== false,
+      flopOutputs: cfg.get('xlsFlopOutputs', true) !== false,
+      enableResourceSharing: Boolean(cfg.get('xlsEnableResourceSharing', false)),
+      compareMode: cfg.get('xlsCompareMode', 'jit') || 'jit',
+      simCycles: Math.max(8, Number(cfg.get('xlsSimCycles', 64)) || 64),
+      autoOpenWaveform: cfg.get('xlsAutoOpenWaveform', true) !== false,
+      dslxStdlibPath: cfg.get('dslxStdlibPath', '') || '',
+      dslxLsPath: cfg.get('dslxLsPath', '') || '',
+      xlsCompileArgs: toolArgs.xlsCompileArgs || '',
+      xlsSimArgs: toolArgs.xlsSimArgs || ''
+    };
+  };
+
+  const resolveXlsTarget = (arg) => {
+    let filePath = '';
+    let topModule = '';
+    let isTest = false;
+    if (typeof arg === 'string') {
+      filePath = arg;
+    } else if (arg && typeof arg === 'object') {
+      if (arg.fsPath) filePath = arg.fsPath;
+      else if (arg.file) filePath = arg.file;
+      if (arg.moduleType) topModule = arg.moduleType;
+      else if (arg.topModule) topModule = arg.topModule;
+      if (arg.isDslxTest || arg.isTest) isTest = true;
+    }
+    if (!filePath && vscode.window.activeTextEditor) {
+      filePath = vscode.window.activeTextEditor.document.uri.fsPath;
+    }
+    return { filePath, topModule, isTest };
+  };
+
+  const pickDslxTop = (filePath, preferredTop = '') => {
+    if (preferredTop) return preferredTop;
+    try {
+      const raw = fs.readFileSync(filePath, 'utf8');
+      const parsed = parseDslxFile(filePath, raw);
+      const units = (parsed.symbols || []).filter(s => s.kind === 'module' && !s.isDslxTest);
+      const pubUnit = units.find(u => u.isDslxPub || u.isDslxProc);
+      if (pubUnit) return pubUnit.name;
+      if (units.length > 0) return units[0].name;
+    } catch (_) {}
+    return path.basename(filePath, path.extname(filePath));
+  };
+
+  const promptMissingXls = async (missingDesc) => {
+    const choice = await vscode.window.showErrorMessage(
+      `Google XLS (${missingDesc}) not found. Install Google XLS or configure rtlStudio.xlsPath.`,
+      'Install Google XLS (DSLX)',
+      'Open Settings'
+    );
+    if (choice === 'Install Google XLS (DSLX)') {
+      await vscode.commands.executeCommand('rtlStudio.installXls');
+    } else if (choice === 'Open Settings') {
+      await vscode.commands.executeCommand('workbench.action.openSettings', 'rtlStudio.xlsPath');
+    }
+  };
+
+  const runXlsExec = (bin, cliArgs, cwd, env, timeoutMs = 120000) => new Promise((resolve) => {
+    const t0 = Date.now();
+    logger.cmd(bin, cliArgs, cwd);
+    execFile(bin, cliArgs, { cwd, env, timeout: timeoutMs, maxBuffer: 32 * 1024 * 1024 }, (err, stdout, stderr) => {
+      resolve({
+        ok: !err,
+        err,
+        stdout: stdout || '',
+        stderr: stderr || '',
+        durationMs: Date.now() - t0
+      });
+    });
+  });
+
+  const synthesizeDslxDesign = async (filePath, { topModule = '' } = {}) => {
+    const xcfg = getXlsConfig();
+    const xlsTc = resolveXlsToolchain(xcfg.xlsPath);
+    if (!xlsTc.foundCore) {
+      const missing = [!xlsTc.irConverter && 'ir_converter_main', !xlsTc.opt && 'opt_main', !xlsTc.codegen && 'codegen_main'].filter(Boolean).join(', ');
+      await promptMissingXls(missing || 'toolchain');
+      return { ok: false, top: topModule, rtlFile: '' };
+    }
+    const top = pickDslxTop(filePath, topModule);
+    const baseName = path.basename(filePath, path.extname(filePath));
+    const simDir = projectManager.getSimulationDir(filePath) || primaryRoot || path.dirname(filePath);
+    const outDir = path.join(simDir, 'xls_output', baseName);
+    fs.mkdirSync(outDir, { recursive: true });
+
+    const irFile = path.join(outDir, `${top}.ir`);
+    const optIrFile = path.join(outDir, `${top}.opt.ir`);
+    const rtlExt = xcfg.useSystemVerilog ? '.sv' : '.v';
+    const rtlFile = path.join(outDir, `${top}${rtlExt}`);
+    const env = getToolEnv();
+    const tStart = Date.now();
+    const logs = [];
+
+    setStatusBusy(`XLS: Synthesizing ${top} (DSLX -> IR -> Opt -> ${xcfg.useSystemVerilog ? 'SV' : 'Verilog'})…`);
+    try {
+      const irArgs = buildXlsIrConvertArgs({
+        filePath,
+        topModule: top,
+        dslxStdlibPath: xcfg.dslxStdlibPath,
+        extraArgs: xcfg.xlsCompileArgs
+      });
+      const r1 = await runXlsExec(xlsTc.irConverter, irArgs, path.dirname(filePath), env);
+      if (r1.stderr) logs.push(r1.stderr.trim());
+      if (!r1.ok || !r1.stdout.trim()) {
+        const logText = logs.join('\n') || (r1.err && r1.err.message) || 'ir_converter_main failed';
+        logger.error(`XLS IR conversion failed for ${top}: ${logText}`);
+        projectManager.recordTbResult(`${top} (XLS synth)`, false, Date.now() - tStart, logText);
+        tbOutputProvider.refresh();
+        return { ok: false, top, rtlFile: '', outDir, log: logText };
+      }
+      fs.writeFileSync(irFile, r1.stdout, 'utf8');
+
+      const optArgs = buildXlsOptArgs({
+        irFile,
+        optLevel: xcfg.optLevel,
+        enableResourceSharing: xcfg.enableResourceSharing
+      });
+      const r2 = await runXlsExec(xlsTc.opt, optArgs, outDir, env);
+      if (r2.stderr) logs.push(r2.stderr.trim());
+      if (!r2.ok || !r2.stdout.trim()) {
+        const logText = logs.join('\n') || (r2.err && r2.err.message) || 'opt_main failed';
+        logger.error(`XLS IR optimization failed for ${top}: ${logText}`);
+        projectManager.recordTbResult(`${top} (XLS synth)`, false, Date.now() - tStart, logText);
+        tbOutputProvider.refresh();
+        return { ok: false, top, rtlFile: '', outDir, log: logText };
+      }
+      fs.writeFileSync(optIrFile, r2.stdout, 'utf8');
+
+      const cgArgs = buildXlsCodegenArgs({
+        optIrFile,
+        generator: xcfg.generator,
+        delayModel: xcfg.delayModel,
+        pipelineStages: xcfg.pipelineStages,
+        clockPeriodPs: xcfg.clockPeriodPs,
+        useSystemVerilog: xcfg.useSystemVerilog,
+        resetSignal: xcfg.resetSignal,
+        resetActiveLow: xcfg.resetActiveLow,
+        flopInputs: xcfg.flopInputs,
+        flopOutputs: xcfg.flopOutputs
+      });
+      const r3 = await runXlsExec(xlsTc.codegen, cgArgs, outDir, env);
+      if (r3.stderr) logs.push(r3.stderr.trim());
+      if (!r3.ok || !r3.stdout.trim()) {
+        const logText = logs.join('\n') || (r3.err && r3.err.message) || 'codegen_main failed';
+        logger.error(`XLS codegen failed for ${top}: ${logText}`);
+        projectManager.recordTbResult(`${top} (XLS synth)`, false, Date.now() - tStart, logText);
+        tbOutputProvider.refresh();
+        return { ok: false, top, rtlFile: '', outDir, log: logText };
+      }
+      fs.writeFileSync(rtlFile, r3.stdout, 'utf8');
+
+      const durationMs = Date.now() - tStart;
+      const summary = `Synthesized ${path.basename(filePath)} (top: ${top}) -> ${rtlFile} in ${durationMs}ms`;
+      logger.info(summary);
+      projectManager.recordTbResult(`${top} (XLS synth)`, true, durationMs, [summary, ...logs].filter(Boolean).join('\n'));
+      tbOutputProvider.refresh();
+      return { ok: true, top, irFile, optIrFile, rtlFile, outDir, durationMs, log: [summary, ...logs].filter(Boolean).join('\n') };
+    } finally {
+      setStatusReady(hdlIndex);
+    }
+  };
+
+  const simulateDslxDesign = async (filePath, { topModule = '', generateWaveform = false, isTest = false, rtlFile = '' } = {}) => {
+    const xcfg = getXlsConfig();
+    const xlsTc = resolveXlsToolchain(xcfg.xlsPath);
+    const env = getToolEnv();
+
+    if (!generateWaveform) {
+      if (!xlsTc.interpreter) {
+        await promptMissingXls('interpreter_main');
+        return { ok: false };
+      }
+      const label = topModule || path.basename(filePath, path.extname(filePath));
+      setStatusBusy(`XLS: Running DSLX interpreter for ${label}…`);
+      try {
+        const args = buildXlsInterpreterArgs({
+          filePath,
+          compare: xcfg.compareMode,
+          testFilter: isTest && topModule ? topModule : '',
+          dslxStdlibPath: xcfg.dslxStdlibPath,
+          extraArgs: xcfg.xlsSimArgs
+        });
+        const res = await runXlsExec(xlsTc.interpreter, args, path.dirname(filePath), env);
+        const combined = [res.stdout, res.stderr].filter(Boolean).join('\n').trim() || (res.ok ? 'All DSLX tests passed.' : 'DSLX interpreter failed.');
+        logger.info(`DSLX interpreter ${label}: ${res.ok ? 'PASS' : 'FAIL'} in ${res.durationMs}ms`);
+        if (combined) logger.raw(combined);
+        projectManager.recordTbResult(`${label} (DSLX interp)`, res.ok, res.durationMs, combined);
+        tbOutputProvider.refresh();
+        if (res.ok) {
+          vscode.window.showInformationMessage(`DSLX interpreter PASSED (${label}) in ${res.durationMs}ms`);
+        } else {
+          const choice = await vscode.window.showErrorMessage(`DSLX interpreter FAILED (${label})`, 'Show Output');
+          if (choice === 'Show Output') logger.show(true);
+        }
+        return { ok: res.ok, log: combined };
+      } finally {
+        setStatusReady(hdlIndex);
+      }
+    }
+
+    let targetRtl = rtlFile;
+    let top = topModule;
+    if (!targetRtl || !fs.existsSync(targetRtl)) {
+      const synth = await synthesizeDslxDesign(filePath, { topModule });
+      if (!synth.ok) {
+        const choice = await vscode.window.showErrorMessage(`XLS synthesis failed for ${path.basename(filePath)} — cannot simulate.`, 'Show Output');
+        if (choice === 'Show Output') logger.show(true);
+        return { ok: false };
+      }
+      targetRtl = synth.rtlFile;
+      top = synth.top;
+    } else if (!top) {
+      top = pickDslxTop(filePath, '');
+    }
+
+    const toolchain = getToolchain();
+    const toolEnv = getToolEnv(toolchain);
+    const toolArgs = getToolArgs(projectManager);
+    const verilatorBin = toolPaths.resolveToolPath('verilator', '', toolchain.yosys);
+    const verilatorAvail = verilatorBin && (path.isAbsolute(verilatorBin) ? fs.existsSync(verilatorBin) : Boolean(toolPaths.findOnPath(verilatorBin)));
+    if (!verilatorAvail) {
+      vscode.window.showErrorMessage('Verilator is required for XLS waveform simulation. Install OSS CAD Suite via Tools & Configuration.');
+      return { ok: false };
+    }
+
+    const outDir = path.dirname(targetRtl);
+    const baseName = path.basename(filePath, path.extname(filePath));
+    const srcDir = path.dirname(filePath);
+    const userTbCandidates = [
+      path.join(srcDir, `${top}_tb.sv`),
+      path.join(srcDir, `tb_${top}.sv`),
+      path.join(srcDir, `${baseName}_tb.sv`),
+      path.join(srcDir, `tb_${baseName}.sv`)
+    ];
+    let tbFile = userTbCandidates.find(c => fs.existsSync(c)) || '';
+    let tbTopName = tbFile ? path.basename(tbFile, path.extname(tbFile)) : '';
+    const wavePath = path.join(outDir, `${top}.fst`);
+    const tSimStart = Date.now();
+
+    if (!tbFile) {
+      const rtlText = fs.readFileSync(targetRtl, 'utf8');
+      const harness = generateVerilatorHarnessForXlsVerilog(rtlText, top, {
+        cycles: xcfg.simCycles,
+        traceFile: wavePath,
+        resetActiveLow: xcfg.resetActiveLow
+      });
+      if (!harness) {
+        vscode.window.showErrorMessage(`Could not parse module ports in ${path.basename(targetRtl)} to generate simulation harness.`);
+        return { ok: false };
+      }
+      tbFile = path.join(outDir, `${harness.tbName}.sv`);
+      tbTopName = harness.tbName;
+      fs.writeFileSync(tbFile, harness.code, 'utf8');
+      logger.info(`Generated Verilator harness ${tbFile} (${xcfg.simCycles} cycles)`);
+    }
+
+    setStatusBusy(`XLS: Simulating ${top} with Verilator (+waveform)…`);
+    try {
+      const objDir = path.join(outDir, 'obj_dir');
+      const extraVCompile = splitArgs(toolArgs.verilatorCompileArgs || '');
+      const vArgs = [
+        '--binary', '--timing', '--trace-fst', '--trace-structs',
+        '-Wno-fatal', '--Mdir', objDir, '--top-module', tbTopName,
+        ...extraVCompile,
+        targetRtl, tbFile
+      ];
+      const buildRes = await runXlsExec(verilatorBin, vArgs, outDir, toolEnv, 120000);
+      if (!buildRes.ok) {
+        const logText = [buildRes.stdout, buildRes.stderr].filter(Boolean).join('\n').trim();
+        logger.error(`Verilator build failed for XLS ${top}:\n${logText}`);
+        projectManager.recordTbResult(`${top} (XLS sim)`, false, Date.now() - tSimStart, logText);
+        tbOutputProvider.refresh();
+        const choice = await vscode.window.showErrorMessage(`XLS Verilator build failed for ${top}`, 'Show Output');
+        if (choice === 'Show Output') logger.show(true);
+        return { ok: false, log: logText };
+      }
+
+      const simBin = path.join(objDir, `V${tbTopName}${process.platform === 'win32' ? '.exe' : ''}`);
+      const extraVSim = splitArgs(toolArgs.verilatorSimArgs || '');
+      const runRes = await runXlsExec(simBin, extraVSim, outDir, toolEnv, 60000);
+      const logText = [buildRes.stdout, buildRes.stderr, runRes.stdout, runRes.stderr].filter(Boolean).join('\n').trim();
+      const durationMs = Date.now() - tSimStart;
+      logger.info(`XLS Verilator simulation ${top}: ${runRes.ok ? 'PASS' : 'FAIL'} in ${durationMs}ms`);
+      if (runRes.stdout) logger.raw(runRes.stdout.trim());
+      projectManager.recordTbResult(`${top} (XLS sim)`, runRes.ok, durationMs, logText);
+
+      const waves = findXlsWaveforms([outDir, srcDir], tSimStart);
+      const chosenWave = waves.length > 0 ? waves[0].absPath : (fs.existsSync(wavePath) ? wavePath : '');
+      if (chosenWave) {
+        projectManager.recordWaveform(chosenWave);
+      }
+      tbOutputProvider.refresh();
+
+      if (runRes.ok && chosenWave && xcfg.autoOpenWaveform) {
+        await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(chosenWave));
+      }
+      if (runRes.ok) {
+        vscode.window.showInformationMessage(
+          chosenWave
+            ? `XLS simulation PASSED (${top}) — waveform ${path.basename(chosenWave)} ready`
+            : `XLS simulation PASSED (${top}) in ${durationMs}ms`
+        );
+      } else {
+        const choice = await vscode.window.showErrorMessage(`XLS simulation FAILED (${top})`, 'Show Output');
+        if (choice === 'Show Output') logger.show(true);
+      }
+      return { ok: runRes.ok, waveform: chosenWave, rtlFile: targetRtl, log: logText };
+    } finally {
+      setStatusReady(hdlIndex);
+    }
+  };
+
+  const openDslxGeneratedSchematic = async (filePath, topModule = '') => {
+    const xcfg = getXlsConfig();
+    const top = pickDslxTop(filePath, topModule);
+    const baseName = path.basename(filePath, path.extname(filePath));
+    const simDir = projectManager.getSimulationDir(filePath) || primaryRoot || path.dirname(filePath);
+    const outDir = path.join(simDir, 'xls_output', baseName);
+    const svCand = path.join(outDir, `${top}.sv`);
+    const vCand = path.join(outDir, `${top}.v`);
+    let rtlFile = xcfg.useSystemVerilog
+      ? (fs.existsSync(svCand) ? svCand : (fs.existsSync(vCand) ? vCand : ''))
+      : (fs.existsSync(vCand) ? vCand : (fs.existsSync(svCand) ? svCand : ''));
+
+    if (!rtlFile) {
+      const synth = await synthesizeDslxDesign(filePath, { topModule: top });
+      if (!synth.ok || !synth.rtlFile) {
+        const choice = await vscode.window.showErrorMessage(`XLS synthesis failed for ${path.basename(filePath)} — cannot generate schematic.`, 'Show Output');
+        if (choice === 'Show Output') logger.show(true);
+        return false;
+      }
+      rtlFile = synth.rtlFile;
+    }
+
+    setStatusBusy(`Generating schematic for XLS ${top}…`);
+    try {
+      await loadAndRenderModule(context, rtlFile, top, 'reset');
+      return true;
+    } catch (err) {
+      vscode.window.showErrorMessage(err.message);
+      return false;
+    } finally {
+      setStatusReady(hdlIndex);
+    }
+  };
+
+  const runFullXlsFlow = async (filePath, { topModule = '' } = {}) => {
+    const synth = await synthesizeDslxDesign(filePath, { topModule });
+    if (!synth.ok || !synth.rtlFile) {
+      const choice = await vscode.window.showErrorMessage(
+        `XLS synthesis failed for ${path.basename(filePath)}.`,
+        'Show Output'
+      );
+      if (choice === 'Show Output') logger.show(true);
+      return;
+    }
+    try {
+      await loadAndRenderModule(context, synth.rtlFile, synth.top, 'reset');
+    } catch (err) {
+      logger.warn(`XLS schematic generation warning: ${err.message}`);
+    }
+    await simulateDslxDesign(filePath, {
+      topModule: synth.top,
+      generateWaveform: true,
+      rtlFile: synth.rtlFile
+    });
+  };
+
   const executeTestbench = async (node, { generateWaveform = false } = {}) => {
     if (!node || !node.file) return;
+    if (node.isDslx || isDslxFile(node.file)) {
+      await simulateDslxDesign(node.file, {
+        topModule: node.moduleType || '',
+        generateWaveform,
+        isTest: Boolean(node.isDslxTest)
+      });
+      return;
+    }
     if (node.isPipelinec || node.isPypeline || isPypelinecFile(node.file)) {
       await simulatePipelinecDesign(node.file, { topModule: node.moduleType || '', generateWaveform });
       return;
@@ -2091,7 +2501,7 @@ function activate(context) {
       const picked = await vscode.window.showOpenDialog({
         canSelectFiles: true, canSelectFolders: false, canSelectMany: true,
         filters: {
-          'HDL / PipelineC / Pypeline Files': ['sv', 'svh', 'v', 'vh', 'vhd', 'vhdl', 'pc', 'pch', 'pipelinec', 'c', 'h', 'pyp', 'pypeline', 'py']
+          'HDL / PipelineC / Pypeline / DSLX Files': ['sv', 'svh', 'v', 'vh', 'vhd', 'vhdl', 'pc', 'pch', 'pipelinec', 'c', 'h', 'pyp', 'pypeline', 'py', 'x']
         },
         openLabel: `Add to ${libName}`
       });
@@ -2229,6 +2639,23 @@ function activate(context) {
         pipelinecMode: cfg.get('pipelinecMode'),
         pipelinecSimBackend: cfg.get('pipelinecSimBackend'),
         pipelinecAutoOpenWaveform: cfg.get('pipelinecAutoOpenWaveform'),
+        xlsPath: cfg.get('xlsPath'),
+        xlsGenerator: cfg.get('xlsGenerator'),
+        xlsDelayModel: cfg.get('xlsDelayModel'),
+        xlsPipelineStages: cfg.get('xlsPipelineStages'),
+        xlsClockPeriodPs: cfg.get('xlsClockPeriodPs'),
+        xlsOptLevel: cfg.get('xlsOptLevel'),
+        xlsUseSystemVerilog: cfg.get('xlsUseSystemVerilog'),
+        xlsResetSignal: cfg.get('xlsResetSignal'),
+        xlsResetActiveLow: cfg.get('xlsResetActiveLow'),
+        xlsFlopInputs: cfg.get('xlsFlopInputs'),
+        xlsFlopOutputs: cfg.get('xlsFlopOutputs'),
+        xlsEnableResourceSharing: cfg.get('xlsEnableResourceSharing'),
+        xlsCompareMode: cfg.get('xlsCompareMode'),
+        xlsSimCycles: cfg.get('xlsSimCycles'),
+        xlsAutoOpenWaveform: cfg.get('xlsAutoOpenWaveform'),
+        dslxStdlibPath: cfg.get('dslxStdlibPath'),
+        dslxLsPath: cfg.get('dslxLsPath'),
         enableLinting: cfg.get('enableLinting'),
         lintOnOpen: cfg.get('lintOnOpen'),
         showCodeLenses: cfg.get('showCodeLenses'),
@@ -2362,6 +2789,55 @@ function activate(context) {
       }
       await openPipelinecGeneratedSchematic(filePath, topModule);
     }),
+    vscode.commands.registerCommand('rtlStudio.installXls', async () => {
+      await runStandaloneToolInstaller(context, 'xls', logger);
+    }),
+    vscode.commands.registerCommand('rtlStudio.xlsFullFlow', async (arg) => {
+      const { filePath, topModule } = resolveXlsTarget(arg);
+      if (!filePath || !isDslxFile(filePath)) {
+        vscode.window.showWarningMessage('Open or select a DSLX (.x) file first.');
+        return;
+      }
+      await runFullXlsFlow(filePath, { topModule });
+    }),
+    vscode.commands.registerCommand('rtlStudio.xlsSynthesize', async (arg) => {
+      const { filePath, topModule } = resolveXlsTarget(arg);
+      if (!filePath || !isDslxFile(filePath)) {
+        vscode.window.showWarningMessage('Open or select a DSLX (.x) file first.');
+        return;
+      }
+      const res = await synthesizeDslxDesign(filePath, { topModule });
+      if (res.ok) {
+        vscode.window.showInformationMessage(`XLS synthesized ${res.top} -> ${path.basename(res.rtlFile)}`);
+      } else if (res.log) {
+        const choice = await vscode.window.showErrorMessage(`XLS synthesis failed for ${path.basename(filePath)}`, 'Show Output');
+        if (choice === 'Show Output') logger.show(true);
+      }
+    }),
+    vscode.commands.registerCommand('rtlStudio.xlsTestInterpreter', async (arg) => {
+      const { filePath, topModule, isTest } = resolveXlsTarget(arg);
+      if (!filePath || !isDslxFile(filePath)) {
+        vscode.window.showWarningMessage('Open or select a DSLX (.x) file first.');
+        return;
+      }
+      await simulateDslxDesign(filePath, { topModule, generateWaveform: false, isTest });
+    }),
+    vscode.commands.registerCommand('rtlStudio.xlsSimulateWaveform', async (arg) => {
+      const { filePath, topModule } = resolveXlsTarget(arg);
+      if (!filePath || !isDslxFile(filePath)) {
+        vscode.window.showWarningMessage('Open or select a DSLX (.x) file first.');
+        return;
+      }
+      await simulateDslxDesign(filePath, { topModule, generateWaveform: true });
+    }),
+    vscode.commands.registerCommand('rtlStudio.xlsOpenSchematic', async (arg) => {
+      const { filePath, topModule } = resolveXlsTarget(arg);
+      if (!filePath || !isDslxFile(filePath)) {
+        vscode.window.showWarningMessage('Open or select a DSLX (.x) file first.');
+        return;
+      }
+      await openDslxGeneratedSchematic(filePath, topModule);
+    }),
     vscode.commands.registerCommand('rtlStudio.checkForUpdates', async () => {
       await checkForUpdates(context, { logger, force: true });
     })
@@ -2428,7 +2904,7 @@ function activate(context) {
     onDiagnostics: (key, uriStr, diags) => {
       try {
         const uri = vscode.Uri.parse(uriStr);
-        const label = key === 'vhdl' ? 'vhdl_ls' : 'slang-server';
+        const label = key === 'vhdl' ? 'vhdl_ls' : (key === 'dslx' ? 'dslx_ls' : 'slang-server');
         lspDiagnostics.set(uri, toVscodeDiagnostics(diags, label));
       } catch (_) {}
     },
@@ -2443,8 +2919,10 @@ function activate(context) {
   const startExternalLspsIfEnabled = async () => {
     const cfg = vscode.workspace.getConfiguration('rtlStudio');
     if (!cfg.get('enableExternalLsp', true) || !primaryRoot) return;
-    const svFiles = projectManager.getProjectSourceFiles().filter(f => !isVhdlFile(f));
-    const vhdlFiles = projectManager.getProjectSourceFiles().filter(f => isVhdlFile(f));
+    const allSrc = projectManager.getProjectSourceFiles();
+    const svFiles = allSrc.filter(f => !isVhdlFile(f) && !isDslxFile(f));
+    const vhdlFiles = allSrc.filter(f => isVhdlFile(f));
+    const dslxFiles = allSrc.filter(f => isDslxFile(f));
     const stds = projectManager.getLanguageStandards();
     ensureLspConfigs({
       projectRoot: primaryRoot,
@@ -2471,6 +2949,19 @@ function activate(context) {
         rootUri,
         env: getToolEnv()
       }).catch((err) => logger.warn(`vhdl_ls did not start: ${err.message}`));
+    }
+    const xlsTc = resolveXlsToolchain(cfg.get('xlsPath', '') || '');
+    const dslxLsBin = resolveOptionalBin(cfg.get('dslxLsPath', '') || xlsTc.dslxLs, 'dslx_ls');
+    if (dslxLsBin && dslxFiles.length > 0) {
+      const dslxStdlib = cfg.get('dslxStdlibPath', '') || '';
+      const dslxArgs = dslxStdlib ? [`--stdlib_path=${dslxStdlib}`] : [];
+      await lspManager.startServer('dslx', {
+        command: dslxLsBin,
+        args: dslxArgs,
+        cwd: primaryRoot,
+        rootUri,
+        env: getToolEnv()
+      }).catch((err) => logger.warn(`dslx_ls did not start: ${err.message}`));
     }
   };
 
@@ -2573,7 +3064,7 @@ function activate(context) {
 
   // --- v0.10.0 Track 2: Built-In Read-Only MCP Server (127.0.0.1) ---
   const buildMcpRouter = () => new McpRouter({
-    serverVersion: '0.11.2',
+    serverVersion: '0.12.0',
     workspaceRoots: [primaryRoot, ...projectManager.getResolvedSourceFolders().map(sf => sf.absPath)].filter(Boolean),
     handlers: {
       rtl_list_projects: async () => ({

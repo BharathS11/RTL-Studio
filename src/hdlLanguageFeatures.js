@@ -2,8 +2,9 @@
 
 const path = require('path');
 const vscode = require('vscode');
-const { isVhdlFile, SV_EXTS, VHDL_EXTS } = require('./hdlIndex');
+const { isVhdlFile, isDslxFile, SV_EXTS, VHDL_EXTS } = require('./hdlIndex');
 const { detectPypelinecKind } = require('./pipelinecSupport');
+const { resolveXlsToolchain, formatDslxWithBinary } = require('./xlsSupport');
 const {
   extractNumberLiteralAtPosition,
   resolveStaticSymbolValue,
@@ -16,9 +17,10 @@ const HDL_SELECTOR = [
   { language: 'vhdl', scheme: 'file' },
   { language: 'pipelinec', scheme: 'file' },
   { language: 'pypeline', scheme: 'file' },
+  { language: 'dslx', scheme: 'file' },
   { language: 'c', scheme: 'file' },
   { language: 'python', scheme: 'file' },
-  { scheme: 'file', pattern: '**/*.{sv,svh,sva,svp,v,vh,vl,vhd,vhdl,vho,vht,pc,pch,pipelinec,pyp,pypeline}' }
+  { scheme: 'file', pattern: '**/*.{sv,svh,sva,svp,v,vh,vl,vhd,vhdl,vho,vht,pc,pch,pipelinec,pyp,pypeline,x}' }
 ];
 
 function getDocKind(doc) {
@@ -26,6 +28,7 @@ function getDocKind(doc) {
   const lang = doc.languageId;
   const fsPath = doc.uri.fsPath;
   const ext = path.extname(fsPath).toLowerCase();
+  if (lang === 'dslx' || isDslxFile(fsPath)) return 'dslx';
   if (lang === 'vhdl' || VHDL_EXTS.has(ext)) return 'vhdl';
   if (lang === 'systemverilog' || lang === 'verilog' || SV_EXTS.has(ext)) return 'sv';
   if (lang === 'pipelinec') return 'pipelinec';
@@ -187,6 +190,31 @@ function buildInstantiationSnippet(sym) {
 }
 
 function getLanguageTemplates(docKind) {
+  if (docKind === 'dslx') {
+    return [
+      {
+        label: 'dslx_fn',
+        detail: 'Google XLS DSLX public hardware function',
+        body: 'pub fn ${1:add_one}(x: ${2:u32}) -> ${2:u32} {\n    x + ${2:u32}:${3:1}\n}'
+      },
+      {
+        label: 'dslx_proc',
+        detail: 'Google XLS DSLX communicating hardware proc',
+        body: 'pub proc ${1:Counter} {\n    out_ch: chan<${2:u32}> out;\n\n    config(out_ch: chan<${2:u32}> out) { (out_ch,) }\n    init { ${2:u32}:0 }\n\n    next(state: ${2:u32}) {\n        let tok = send(join(), out_ch, state);\n        state + ${2:u32}:1\n    }\n}'
+      },
+      {
+        label: 'dslx_test',
+        detail: 'Google XLS DSLX #[test] unit test',
+        body: '#[test]\nfn test_${1:add_one}() {\n    assert_eq(${1:add_one}(${2:u32}:41), ${2:u32}:42);\n}'
+      },
+      {
+        label: 'dslx_struct',
+        detail: 'Google XLS DSLX struct definition',
+        body: 'pub struct ${1:Packet} {\n    valid: bool,\n    data: ${2:u32},\n}'
+      }
+    ];
+  }
+
   if (docKind === 'pipelinec') {
     return [
       {
@@ -326,18 +354,23 @@ const PIPELINEC_BUILTIN_TYPES = [
   'int8_t', 'int16_t', 'int32_t', 'int64_t', 'float_8_23_t', 'float_11_52_t'
 ];
 
+const DSLX_BUILTIN_TYPES = [
+  'u1', 'u2', 'u4', 'u8', 'u16', 'u32', 'u64', 's8', 's16', 's32', 's64',
+  'uN', 'sN', 'bits', 'bool', 'token', 'chan'
+];
+
 /**
- * Simple, deterministic indentation formatter for SV/Verilog, VHDL, and PipelineC.
+ * Simple, deterministic indentation formatter for SV/Verilog, VHDL, PipelineC, and DSLX.
  */
 function formatHdlDocument(doc, options) {
   const docKind = getDocKind(doc);
   if (!docKind || docKind === 'pypeline') return [];
   const isVhdl = docKind === 'vhdl';
-  const isPipelinec = docKind === 'pipelinec';
+  const isBraceLang = docKind === 'pipelinec' || docKind === 'dslx';
   const tab = options.insertSpaces ? ' '.repeat(options.tabSize) : '\t';
   const lines = doc.getText().split(/\r?\n/);
 
-  if (isPipelinec) {
+  if (isBraceLang) {
     let indent = 0;
     const formatted = [];
     for (const raw of lines) {
@@ -506,11 +539,11 @@ function registerHdlLanguageFeatures(context, index) {
       if (!defs.length) return null;
 
       const d = defs[0];
-      const langId = d.isPipelinec ? 'c' : d.isPypeline ? 'python' : d.isVhdl ? 'vhdl' : 'systemverilog';
+      const langId = d.isDslx ? 'dslx' : d.isPipelinec ? 'c' : d.isPypeline ? 'python' : d.isVhdl ? 'vhdl' : 'systemverilog';
       const md = new vscode.MarkdownString();
       md.appendCodeblock(d.detail || `${d.kind} ${d.name}`, langId);
       const rel = vscode.workspace.asRelativePath(d.file);
-      const meta = [`**${d.isPipelinec ? 'PipelineC ' : d.isPypeline ? 'Pypeline ' : ''}${d.kind}**`];
+      const meta = [`**${d.isDslx ? 'DSLX ' : d.isPipelinec ? 'PipelineC ' : d.isPypeline ? 'Pypeline ' : ''}${d.kind}**`];
       if (d.clockMhz) meta.push(`\`${d.clockMhz} MHz\``);
       if (d.container) meta.push(`in \`${d.container}\``);
       meta.push(`\`${rel}:${d.line + 1}\``);
@@ -665,18 +698,24 @@ function registerHdlLanguageFeatures(context, index) {
         items.push(ci);
       }
 
-      // Add PipelineC / Pypeline hardware bit-width types
+      // Add PipelineC / Pypeline / DSLX hardware bit-width types
       if (docKind === 'pipelinec' || docKind === 'pypeline') {
         for (const t of PIPELINEC_BUILTIN_TYPES) {
           const ci = new vscode.CompletionItem(t, vscode.CompletionItemKind.TypeParameter);
           ci.detail = `${docKind === 'pipelinec' ? 'PipelineC' : 'Pypeline'} hardware bit-width type`;
           items.push(ci);
         }
+      } else if (docKind === 'dslx') {
+        for (const t of DSLX_BUILTIN_TYPES) {
+          const ci = new vscode.CompletionItem(t, vscode.CompletionItemKind.TypeParameter);
+          ci.detail = 'Google XLS DSLX built-in type';
+          items.push(ci);
+        }
       }
 
       // Add indexed project symbols + auto-instantiation snippets for modules/entities
       for (const s of index.getAllSymbols()) {
-        const symKind = s.isPipelinec ? 'pipelinec' : s.isPypeline ? 'pypeline' : s.isVhdl ? 'vhdl' : 'sv';
+        const symKind = s.isDslx ? 'dslx' : s.isPipelinec ? 'pipelinec' : s.isPypeline ? 'pypeline' : s.isVhdl ? 'vhdl' : 'sv';
         if (symKind !== docKind) continue;
         const key = `${s.kind}:${s.name}`;
         if (seen.has(key)) continue;
@@ -736,7 +775,36 @@ function registerHdlLanguageFeatures(context, index) {
       for (const s of syms) {
         if (s.kind !== 'module' && s.kind !== 'entity' && s.kind !== 'interface') continue;
         const range = new vscode.Range(s.line, 0, s.line, 0);
-        if (s.isPipelinec || s.isPypeline) {
+        if (s.isDslx) {
+          if (s.isDslxTest) {
+            lenses.push(new vscode.CodeLens(range, {
+              title: '$(beaker) Run Test (Interpreter)',
+              command: 'rtlStudio.xlsTestInterpreter',
+              arguments: [doc.uri, s.name]
+            }));
+          } else {
+            lenses.push(new vscode.CodeLens(range, {
+              title: '$(rocket) Run Full XLS Flow',
+              command: 'rtlStudio.xlsFullFlow',
+              arguments: [doc.uri, s.name]
+            }));
+            lenses.push(new vscode.CodeLens(range, {
+              title: '$(tools) Synthesize SV',
+              command: 'rtlStudio.xlsSynthesize',
+              arguments: [doc.uri, s.name]
+            }));
+            lenses.push(new vscode.CodeLens(range, {
+              title: '$(pulse) Sim + Waveform',
+              command: 'rtlStudio.xlsSimulateWaveform',
+              arguments: [doc.uri, s.name]
+            }));
+            lenses.push(new vscode.CodeLens(range, {
+              title: '$(circuit-board) Open Schematic',
+              command: 'rtlStudio.xlsOpenSchematic',
+              arguments: [doc.uri, s.name]
+            }));
+          }
+        } else if (s.isPipelinec || s.isPypeline) {
           if (s.kind === 'module') {
             lenses.push(new vscode.CodeLens(range, {
               title: '$(play) Simulate',
@@ -791,15 +859,15 @@ function registerHdlLanguageFeatures(context, index) {
       const docKind = getDocKind(doc);
       if (!docKind || docKind === 'pypeline') return [];
       const isVhdl = docKind === 'vhdl';
-      const isPipelinec = docKind === 'pipelinec';
+      const isBraceLang = docKind === 'pipelinec' || docKind === 'dslx';
       const ranges = [];
       const stack = [];
-      const openRe = isPipelinec
+      const openRe = isBraceLang
         ? /\{/
         : isVhdl
           ? /^\s*(?:entity|architecture|package|process|function|procedure|if|case|for|while|generate)\b/i
           : /\b(?:module|interface|package|class|function|task|begin|case|casex|casez|generate|fork|property|sequence|covergroup)\b/;
-      const closeRe = isPipelinec
+      const closeRe = isBraceLang
         ? /\}/
         : isVhdl
           ? /^\s*end\b/i
@@ -820,9 +888,21 @@ function registerHdlLanguageFeatures(context, index) {
     }
   }));
 
-  // 13. Document Formatting
+  // 13. Document Formatting (uses dslx_fmt when available for .x files)
   subs.push(vscode.languages.registerDocumentFormattingEditProvider(HDL_SELECTOR, {
-    provideDocumentFormattingEdits(doc, options) {
+    async provideDocumentFormattingEdits(doc, options) {
+      const docKind = getDocKind(doc);
+      if (docKind === 'dslx') {
+        const cfg = vscode.workspace.getConfiguration('rtlStudio');
+        const tc = resolveXlsToolchain(cfg.get('xlsPath', ''));
+        if (tc.dslxFmt) {
+          const formatted = await formatDslxWithBinary(tc.dslxFmt, doc.getText(), path.dirname(doc.uri.fsPath));
+          if (formatted && formatted !== doc.getText()) {
+            const fullRange = new vscode.Range(new vscode.Position(0, 0), doc.lineAt(doc.lineCount - 1).range.end);
+            return [vscode.TextEdit.replace(fullRange, formatted)];
+          }
+        }
+      }
       return formatHdlDocument(doc, options);
     }
   }));

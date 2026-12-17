@@ -17,6 +17,7 @@ const {
 } = require('./languageStandards');
 const { TOOL_ARG_KEYS } = require('./toolArgs');
 const { detectPypelinecKind, resolvePipelinecExecutable } = require('./pipelinecSupport');
+const { isDslxFile, resolveXlsToolchain } = require('./xlsSupport');
 
 // ---------------------------------------------------------------------------
 // 1. Projects View
@@ -144,7 +145,9 @@ class FilesLibrariesTreeProvider {
         const abs = resolveFromRoot(this.pm.workspaceRoot, relFile);
         const ext = path.extname(relFile).toLowerCase();
         const pcKind = detectPypelinecKind(abs);
-        const badge = pcKind === 'pipelinec' ? '(PC)'
+        const dslx = isDslxFile(abs);
+        const badge = dslx ? '(X)'
+          : pcKind === 'pipelinec' ? '(PC)'
           : pcKind === 'pypeline' ? '(PYP)'
           : (ext === '.vhd' || ext === '.vhdl') ? '(VHD)' : ext === '.v' ? '(V)' : '(SV)';
         const item = new vscode.TreeItem(
@@ -156,7 +159,8 @@ class FilesLibrariesTreeProvider {
         item.relPath = relFile;
         item.file = abs;
         item.fileLanguage = detectFileLanguage(relFile);
-        item.contextValue = pcKind === 'pipelinec' ? 'pipelinecFile'
+        item.contextValue = dslx ? 'dslxFile'
+          : pcKind === 'pipelinec' ? 'pipelinecFile'
           : pcKind === 'pypeline' ? 'pypelineFile'
           : (ext === '.vhd' || ext === '.vhdl') ? 'vhdlFile' : 'svFile';
         const fileOverride = typeof this.pm.getFileLanguageOverride === 'function'
@@ -226,6 +230,10 @@ class TasksTreeProvider {
       { label: 'PipelineC/Pypeline: Compile to VHDL/Verilog', cmd: 'rtlStudio.pipelinecCompile', icon: 'tools' },
       { label: 'PipelineC/Pypeline: Simulate + Waveform', cmd: 'rtlStudio.pipelinecSimulateWaveform', icon: 'pulse' },
       { label: 'PipelineC/Pypeline: Open Generated Schematic', cmd: 'rtlStudio.pipelinecOpenSchematic', icon: 'circuit-board' },
+      { label: 'DSLX: Run Full XLS Flow (Synth + Schematic + Sim)', cmd: 'rtlStudio.xlsFullFlow', icon: 'rocket' },
+      { label: 'DSLX: Synthesize to Verilog/SV (XLS)', cmd: 'rtlStudio.xlsSynthesize', icon: 'tools' },
+      { label: 'DSLX: Simulate + Waveform (XLS)', cmd: 'rtlStudio.xlsSimulateWaveform', icon: 'pulse' },
+      { label: 'DSLX: Open Generated Schematic (XLS)', cmd: 'rtlStudio.xlsOpenSchematic', icon: 'circuit-board' },
       { label: 'Clean Simulation Results (wipe sim/work)', cmd: 'rtlStudio.cleanSimResults', icon: 'trash' },
       { label: 'Show RTL Studio Output Log', cmd: 'rtlStudio.showOutput', icon: 'output' },
       { label: 'Import filelist.f into Libraries', cmd: 'rtlStudio.importFilelist', icon: 'cloud-download' },
@@ -262,9 +270,12 @@ class TestbenchesTreeProvider {
       item.isVhdl = tb.isVhdl;
       item.isPipelinec = Boolean(tb.isPipelinec);
       item.isPypeline = Boolean(tb.isPypeline);
+      item.isDslx = Boolean(tb.isDslx);
+      item.isDslxTest = Boolean(tb.isDslxTest);
       item.contextValue = 'hdlTestbench';
       if (tb.isPipelinec) item.description = 'PipelineC';
       else if (tb.isPypeline) item.description = 'Pypeline';
+      else if (tb.isDslx) item.description = tb.isDslxTest ? 'DSLX test' : 'DSLX';
       item.tooltip = `${tb.name} — ${tb.file}`;
       item.iconPath = new vscode.ThemeIcon('beaker');
       item.command = {
@@ -440,6 +451,23 @@ async function verifyToolchainSetup() {
     });
   }
 
+  const xlsTc = resolveXlsToolchain(cfg.get('xlsPath', '') || '');
+  if (xlsTc && xlsTc.foundAny) {
+    const tools = [xlsTc.irConverter && 'ir_converter', xlsTc.opt && 'opt', xlsTc.codegen && 'codegen', xlsTc.interpreter && 'interp'].filter(Boolean);
+    results.push({
+      name: 'Google XLS (DSLX)',
+      ok: true,
+      version: tools.join(', ') || 'Ready'
+    });
+  } else {
+    results.push({
+      name: 'Google XLS (DSLX)',
+      ok: false,
+      status: 'info',
+      version: 'Optional — click Install Google XLS (DSLX)'
+    });
+  }
+
   if (vscode.extensions && typeof vscode.extensions.getExtension === 'function') {
     const vv = vscode.extensions.getExtension('lramseyer.vaporview');
     results.push({
@@ -455,6 +483,11 @@ const GLOBAL_TOOL_KEYS = new Set([
   'yosysPath', 'slangPath', 'ghdlPath', 'dotPath',
   'veribleFormatPath', 'veribleLintPath',
   'pipelinecPath', 'pipelinecMode', 'pipelinecSimBackend', 'pipelinecAutoOpenWaveform',
+  'xlsPath', 'xlsGenerator', 'xlsDelayModel', 'xlsPipelineStages', 'xlsClockPeriodPs',
+  'xlsOptLevel', 'xlsUseSystemVerilog', 'xlsResetSignal', 'xlsResetActiveLow',
+  'xlsFlopInputs', 'xlsFlopOutputs', 'xlsEnableResourceSharing',
+  'xlsCompareMode', 'xlsSimCycles', 'xlsAutoOpenWaveform',
+  'dslxStdlibPath', 'dslxLsPath',
   'enableLinting', 'lintOnOpen', 'showCodeLenses', 'hideClkRstByDefault',
   ...TOOL_ARG_KEYS
 ]);
@@ -552,6 +585,8 @@ class ConfigurationWebviewProvider {
         await vscode.commands.executeCommand('rtlStudio.setupToolchain');
       } else if (msg.type === 'installPipelinec') {
         await vscode.commands.executeCommand('rtlStudio.installPipelinec');
+      } else if (msg.type === 'installXls') {
+        await vscode.commands.executeCommand('rtlStudio.installXls');
       } else if (msg.type === 'checkUpdates') {
         await vscode.commands.executeCommand('rtlStudio.checkForUpdates');
       } else if (msg.type === 'openGlobalSettings') {
@@ -597,6 +632,7 @@ class ConfigurationWebviewProvider {
 <body>
   <button class="primary" id="btnSetupToolchain">Install / Locate Toolchain</button>
   <button class="primary" id="btnInstallPipelinec">Install PipelineC / Pypeline</button>
+  <button class="primary" id="btnInstallXls">Install Google XLS (DSLX)</button>
   <button class="primary" id="btnVerify">Verify Setup</button>
   <div id="verifyBox"></div>
   <button class="primary" id="btnCheckUpdates">Check for Updates (GitHub)</button>
@@ -611,6 +647,7 @@ class ConfigurationWebviewProvider {
 
   $('btnSetupToolchain').onclick = () => vscode.postMessage({ type: 'setupToolchain' });
   $('btnInstallPipelinec').onclick = () => vscode.postMessage({ type: 'installPipelinec' });
+  $('btnInstallXls').onclick = () => vscode.postMessage({ type: 'installXls' });
   $('btnCheckUpdates').onclick = () => vscode.postMessage({ type: 'checkUpdates' });
   $('btnVerify').onclick = () => {
     $('verifyBox').style.display = 'block';

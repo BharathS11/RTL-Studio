@@ -1,6 +1,6 @@
 # RTLStudio — HDL IDE w/ Interactive Block Diagrams
 
-**RTLStudio** brings hardware engineering intelligence and interactive RTL/testbench schematic visualization directly into Visual Studio Code for **SystemVerilog (IEEE 1800-2023)**, **Verilog (IEEE 1364-2005)**, **VHDL (IEEE 1076-2019)**, **PipelineC**, and **Pypeline**.
+**RTLStudio** brings hardware engineering intelligence and interactive RTL/testbench schematic visualization directly into Visual Studio Code for **SystemVerilog (IEEE 1800-2023)**, **Verilog (IEEE 1364-2005)**, **VHDL (IEEE 1076-2019)**, **PipelineC**, **Pypeline**, and **Google XLS (DSLX)**.
 
 > **Documentation:** See the full **[RTLStudio User Guide](USER_GUIDE.md)** for step-by-step installation, project & library setup, linting, schematic cross-probing, PipelineC/Pypeline compilation & simulation, testbench execution, and waveform viewing.
 
@@ -158,6 +158,14 @@ Configure RTLStudio via **Settings (`Cmd+,`) → Extensions → RTLStudio**:
 | `rtlStudio.mcp.requireAuth` | `true` | Require Bearer token auth for HTTP requests to the built-in MCP server (Global Setting). |
 | `rtlStudio.pythonPath` | `""` | Python interpreter for VUnit/cocotb suites; leave empty to auto-detect `.venv`/`venv` or `python3` (Global Setting). |
 | `rtlStudio.wcpPort` | `0` | TCP port for Surfer/VaporView Waveform Control Protocol (WCP) server on `127.0.0.1` (Global Setting). |
+| `rtlStudio.xlsPath` | `""` | Path to Google XLS release/bin directory (`ir_converter_main`, `opt_main`, `codegen_main`, `interpreter_main`, `dslx_fmt`, `dslx_ls`); leave empty for auto-detection (Global Setting). |
+| `rtlStudio.xlsGenerator` | `"pipeline"` | XLS `codegen_main` generator mode: `pipeline` or `combinational` (Global Setting). |
+| `rtlStudio.xlsDelayModel` | `"unit"` | XLS `codegen_main` delay model: `unit`, `asap7`, or `sky130` (Global Setting). |
+| `rtlStudio.xlsPipelineStages` / `xlsClockPeriodPs` | `1` / `0` | Pipeline stage count (or target clock period in ps when non-zero) for XLS pipelined codegen (Global Setting). |
+| `rtlStudio.xlsOptLevel` / `xlsEnableResourceSharing` | `3` / `false` | Optimization level (`0`–`3`) and resource sharing toggle for XLS `opt_main` (Global Setting). |
+| `rtlStudio.xlsUseSystemVerilog` / `xlsResetSignal` / `xlsResetActiveLow` / `xlsFlopInputs` / `xlsFlopOutputs` | `true` / `"rst"` / `false` / `true` / `true` | Verilog/SystemVerilog output, reset polarity, and I/O register controls for XLS `codegen_main` (Global Setting). |
+| `rtlStudio.xlsCompareMode` / `xlsSimCycles` / `xlsAutoOpenWaveform` | `"jit"` / `64` / `true` | DSLX `interpreter_main` comparison mode (`jit`/`interpreter`/`none`), Verilator harness cycle count, and VaporView auto-open (Global Setting). |
+| `rtlStudio.dslxStdlibPath` / `dslxLsPath` / `xlsCompileArgs` / `xlsSimArgs` | `""` | Optional DSLX stdlib path, `dslx_ls` LSP binary path, and extra CLI arguments for XLS compile/interpreter runs (Global Setting). |
 
 ### Settings File (single source of truth)
 
@@ -205,11 +213,19 @@ RTLStudio includes first-class support for **[PipelineC](https://github.com/Juli
 - **Compile, Simulate & View Waveforms:** Compile to VHDL/Verilog (`--comb` or `autopipeline` mode), run Pypeline native Python simulation or `pipelinec`/`pypelinec --sim` (`verilator`, `ghdl`, `cxxrtl`, `cocotb`, `modelsim`), and auto-open generated `.fst`/`.vcd` waveforms in **VaporView**.
 - **Generated RTL Schematics & One-Click Install:** Run **Open Generated Schematic** to compile and visualize the generated top-level VHDL/Verilog directly in RTLStudio's interactive block diagram, and click **Install PipelineC / Pypeline** in **Tools & Configuration** to install automatically.
 
+## Google XLS (DSLX) Support
+
+RTLStudio includes full IDE and end-to-end hardware flow support for **[Google XLS / DSLX](https://google.github.io/xls/)** (`.x` files):
+
+- **Language Intelligence & Formatting:** Full DSLX syntax highlighting, Go to Definition, Find References, Document/Workspace Symbols, Hover docs (with **Hex / Decimal / Unsigned / Octal / Binary** conversion on typed literals like `u32:0xFF` and `s8:-2`), Autocomplete snippets, `dslx_fmt` formatting, optional `dslx_ls` LSP, and inline CodeLenses above `fn`, `proc`, `#[test]`, and `#[test_proc]` declarations.
+- **Single-Click Full XLS Flow:** Run **DSLX: Run Full XLS Flow** to synthesize (`ir_converter_main` → `opt_main` → `codegen_main`), open the synthesized SystemVerilog/Verilog in RTLStudio's interactive block diagram, simulate with Verilator (using your own `*_tb.sv` or an auto-generated `.fst` stimulus harness), and auto-open the waveform in **VaporView**.
+- **Interpreter Tests, One-Click Install & Full Settings:** Run `#[test]`/`#[test_proc]` units directly with `interpreter_main` (`--compare=jit|interpreter|none`), install Google XLS via **Install Google XLS (DSLX)** in **Tools & Configuration**, and tune every compiler, synthesis, and simulation option under **Global Settings** (`rtlStudio.xls*`).
+
 ---
 
 ## Quick Start
 
-1. Open any SystemVerilog (`.sv`), Verilog (`.v`), VHDL (`.vhd`), PipelineC (`.pc`/`.c`), or Pypeline (`.pyp`/`.py`) project in VS Code.
+1. Open any SystemVerilog (`.sv`), Verilog (`.v`), VHDL (`.vhd`), PipelineC (`.pc`/`.c`), Pypeline (`.pyp`/`.py`), or Google XLS DSLX (`.x`) project in VS Code.
 2. Watch the bottom status bar (**RTLStudio**) — indexing completes asynchronously in the background so menus and navigation are available immediately.
 3. Click the **circuit-board icon** in the editor title bar (or click **Open Schematic** above any module or `#pragma MAIN`/`@MAIN` unit) to launch the interactive block diagram, and click **Stats** in the toolbar to inspect Yosys/GHDL cell and gate counts.
 4. Right-click any signal, block, or instantiation in your HDL editor and choose **RTLStudio: View in Block Diagram** to cross-probe directly into the diagram.

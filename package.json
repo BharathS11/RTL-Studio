@@ -1,8 +1,8 @@
 {
   "name": "rtl-studio",
   "displayName": "RTLStudio",
-  "description": "VHDL-2019, Verilog-2005, and SystemVerilog-2023 syntax highlighting, code navigation, real-time slang/ghdl linting, design hierarchy, and interactive RTL/testbench diagrams.",
-  "version": "0.11.2",
+  "description": "VHDL-2019, Verilog-2005, SystemVerilog-2023, PipelineC, Pypeline, and Google XLS (DSLX) syntax highlighting, code navigation, real-time linting, design hierarchy, synthesis/simulation flows, and interactive RTL/testbench diagrams.",
+  "version": "0.12.0",
   "publisher": "2siliconai",
   "repository": {
     "type": "git",
@@ -44,7 +44,15 @@
     "onCommand:rtlStudio.pipelinecSimulate",
     "onCommand:rtlStudio.pipelinecSimulateWaveform",
     "onCommand:rtlStudio.pipelinecOpenSchematic",
-    "onCommand:rtlStudio.installPipelinec"
+    "onCommand:rtlStudio.installPipelinec",
+    "onLanguage:dslx",
+    "workspaceContains:**/*.x",
+    "onCommand:rtlStudio.xlsFullFlow",
+    "onCommand:rtlStudio.xlsSynthesize",
+    "onCommand:rtlStudio.xlsTestInterpreter",
+    "onCommand:rtlStudio.xlsSimulateWaveform",
+    "onCommand:rtlStudio.xlsOpenSchematic",
+    "onCommand:rtlStudio.installXls"
   ],
   "main": "./src/extension.js",
   "contributes": {
@@ -115,6 +123,18 @@
           ".pypeline"
         ],
         "configuration": "./language-configuration-pypeline.json"
+      },
+      {
+        "id": "dslx",
+        "aliases": [
+          "DSLX",
+          "dslx",
+          "Google XLS"
+        ],
+        "extensions": [
+          ".x"
+        ],
+        "configuration": "./language-configuration-dslx.json"
       }
     ],
     "grammars": [
@@ -157,6 +177,11 @@
         "injectTo": [
           "source.python"
         ]
+      },
+      {
+        "language": "dslx",
+        "scopeName": "source.dslx",
+        "path": "./syntaxes/dslx.tmLanguage.json"
       }
     ],
     "views": {
@@ -434,6 +459,36 @@
         "command": "rtlStudio.installPipelinec",
         "title": "RTLStudio: Install PipelineC / Pypeline",
         "icon": "$(cloud-download)"
+      },
+      {
+        "command": "rtlStudio.xlsFullFlow",
+        "title": "RTLStudio: DSLX \u2014 Run Full XLS Flow (Synth + Schematic + Sim)",
+        "icon": "$(rocket)"
+      },
+      {
+        "command": "rtlStudio.xlsSynthesize",
+        "title": "RTLStudio: DSLX \u2014 Synthesize to Verilog/SV (XLS)",
+        "icon": "$(tools)"
+      },
+      {
+        "command": "rtlStudio.xlsTestInterpreter",
+        "title": "RTLStudio: DSLX \u2014 Run Interpreter Tests (XLS)",
+        "icon": "$(beaker)"
+      },
+      {
+        "command": "rtlStudio.xlsSimulateWaveform",
+        "title": "RTLStudio: DSLX \u2014 Simulate + Waveform (XLS + Verilator)",
+        "icon": "$(pulse)"
+      },
+      {
+        "command": "rtlStudio.xlsOpenSchematic",
+        "title": "RTLStudio: DSLX \u2014 Open Generated Schematic (XLS)",
+        "icon": "$(circuit-board)"
+      },
+      {
+        "command": "rtlStudio.installXls",
+        "title": "RTLStudio: Install Google XLS (DSLX)",
+        "icon": "$(cloud-download)"
       }
     ],
     "menus": {
@@ -467,6 +522,31 @@
           "command": "rtlStudio.pipelinecOpenSchematic",
           "when": "resourceLangId == pipelinec || resourceLangId == pypeline || resourceLangId == c || resourceLangId == python",
           "group": "rtlStudio@13"
+        },
+        {
+          "command": "rtlStudio.xlsFullFlow",
+          "when": "resourceLangId == dslx || resourceExtname == .x",
+          "group": "rtlStudio@20"
+        },
+        {
+          "command": "rtlStudio.xlsSynthesize",
+          "when": "resourceLangId == dslx || resourceExtname == .x",
+          "group": "rtlStudio@21"
+        },
+        {
+          "command": "rtlStudio.xlsTestInterpreter",
+          "when": "resourceLangId == dslx || resourceExtname == .x",
+          "group": "rtlStudio@22"
+        },
+        {
+          "command": "rtlStudio.xlsSimulateWaveform",
+          "when": "resourceLangId == dslx || resourceExtname == .x",
+          "group": "rtlStudio@23"
+        },
+        {
+          "command": "rtlStudio.xlsOpenSchematic",
+          "when": "resourceLangId == dslx || resourceExtname == .x",
+          "group": "rtlStudio@24"
         }
       ],
       "editor/title": [
@@ -493,6 +573,21 @@
         {
           "command": "rtlStudio.pipelinecOpenSchematic",
           "when": "resourceLangId == pipelinec || resourceLangId == pypeline",
+          "group": "navigation@3"
+        },
+        {
+          "command": "rtlStudio.xlsFullFlow",
+          "when": "resourceLangId == dslx || resourceExtname == .x",
+          "group": "navigation@1"
+        },
+        {
+          "command": "rtlStudio.xlsSimulateWaveform",
+          "when": "resourceLangId == dslx || resourceExtname == .x",
+          "group": "navigation@2"
+        },
+        {
+          "command": "rtlStudio.xlsOpenSchematic",
+          "when": "resourceLangId == dslx || resourceExtname == .x",
           "group": "navigation@3"
         }
       ],
@@ -658,6 +753,31 @@
           "command": "rtlStudio.pipelinecCompile",
           "when": "view == rtlSchematic.hierarchyView && (viewItem == pipelinecUnit || viewItem == pypelineUnit)",
           "group": "rtlStudio@2"
+        },
+        {
+          "command": "rtlStudio.xlsFullFlow",
+          "when": "view == rtlSchematic.hierarchyView && viewItem == dslxUnit",
+          "group": "inline@1"
+        },
+        {
+          "command": "rtlStudio.xlsOpenSchematic",
+          "when": "view == rtlSchematic.hierarchyView && viewItem == dslxUnit",
+          "group": "inline@2"
+        },
+        {
+          "command": "rtlStudio.xlsSynthesize",
+          "when": "view == rtlSchematic.hierarchyView && viewItem == dslxUnit",
+          "group": "rtlStudio@1"
+        },
+        {
+          "command": "rtlStudio.xlsSimulateWaveform",
+          "when": "view == rtlSchematic.hierarchyView && viewItem == dslxUnit",
+          "group": "rtlStudio@2"
+        },
+        {
+          "command": "rtlStudio.xlsTestInterpreter",
+          "when": "view == rtlSchematic.hierarchyView && viewItem == dslxUnit",
+          "group": "rtlStudio@3"
         }
       ]
     },
@@ -881,6 +1001,153 @@
           "default": "",
           "description": "Additional CLI arguments passed to `pipelinec`/`pypelinec` (or Pypeline native Python script) during simulation.",
           "scope": "application"
+        },
+        "rtlStudio.xlsPath": {
+          "type": "string",
+          "default": "",
+          "scope": "application",
+          "description": "Path to the Google XLS release/bin directory containing ir_converter_main, opt_main, codegen_main, interpreter_main, dslx_fmt, and dslx_ls. Leave blank for auto-detection."
+        },
+        "rtlStudio.xlsGenerator": {
+          "type": "string",
+          "enum": [
+            "pipeline",
+            "combinational"
+          ],
+          "default": "pipeline",
+          "enumDescriptions": [
+            "Generate a pipelined Verilog/SystemVerilog module with registers and reset",
+            "Generate a purely combinational Verilog/SystemVerilog module"
+          ],
+          "scope": "application",
+          "description": "Google XLS codegen_main generator mode for DSLX synthesis."
+        },
+        "rtlStudio.xlsDelayModel": {
+          "type": "string",
+          "enum": [
+            "unit",
+            "asap7",
+            "sky130"
+          ],
+          "default": "unit",
+          "enumDescriptions": [
+            "Generic unit delay model (fast, technology-independent)",
+            "ASAP7 7nm predictive PDK delay model",
+            "SkyWater SKY130 130nm open PDK delay model"
+          ],
+          "scope": "application",
+          "description": "Delay model used by Google XLS codegen_main during pipelined scheduling."
+        },
+        "rtlStudio.xlsPipelineStages": {
+          "type": "integer",
+          "default": 1,
+          "minimum": 1,
+          "scope": "application",
+          "description": "Number of pipeline stages for Google XLS codegen_main (used when xlsClockPeriodPs is 0)."
+        },
+        "rtlStudio.xlsClockPeriodPs": {
+          "type": "integer",
+          "default": 0,
+          "minimum": 0,
+          "scope": "application",
+          "description": "Target clock period in picoseconds for Google XLS codegen_main (0 uses xlsPipelineStages instead)."
+        },
+        "rtlStudio.xlsOptLevel": {
+          "type": "integer",
+          "default": 3,
+          "minimum": 0,
+          "maximum": 3,
+          "scope": "application",
+          "description": "Optimization level passed to Google XLS opt_main (0 = none, 3 = full)."
+        },
+        "rtlStudio.xlsUseSystemVerilog": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "description": "Emit SystemVerilog (.sv) instead of Verilog-2001 (.v) from Google XLS codegen_main."
+        },
+        "rtlStudio.xlsResetSignal": {
+          "type": "string",
+          "default": "rst",
+          "scope": "application",
+          "description": "Reset signal name passed to Google XLS codegen_main (--reset). Leave blank to omit reset."
+        },
+        "rtlStudio.xlsResetActiveLow": {
+          "type": "boolean",
+          "default": false,
+          "scope": "application",
+          "description": "Use active-low reset (--reset_active_low=true) in Google XLS codegen_main and generated testbenches."
+        },
+        "rtlStudio.xlsFlopInputs": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "description": "Register module inputs (--flop_inputs) in pipelined Google XLS codegen."
+        },
+        "rtlStudio.xlsFlopOutputs": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "description": "Register module outputs (--flop_outputs) in pipelined Google XLS codegen."
+        },
+        "rtlStudio.xlsEnableResourceSharing": {
+          "type": "boolean",
+          "default": false,
+          "scope": "application",
+          "description": "Enable resource sharing optimization (--enable_resource_sharing=true) in Google XLS opt_main."
+        },
+        "rtlStudio.xlsCompareMode": {
+          "type": "string",
+          "enum": [
+            "jit",
+            "interpreter",
+            "none"
+          ],
+          "default": "jit",
+          "enumDescriptions": [
+            "Compare DSLX interpreter results against XLS IR JIT (recommended)",
+            "Compare DSLX interpreter results against XLS IR interpreter",
+            "Run DSLX interpreter only without IR cross-check"
+          ],
+          "scope": "application",
+          "description": "Verification comparison mode passed to Google XLS interpreter_main (--compare)."
+        },
+        "rtlStudio.xlsSimCycles": {
+          "type": "integer",
+          "default": 64,
+          "minimum": 8,
+          "scope": "application",
+          "description": "Number of clock cycles simulated by the auto-generated Verilator waveform harness for XLS designs."
+        },
+        "rtlStudio.xlsAutoOpenWaveform": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "description": "Automatically open generated .fst/.vcd waveforms in VaporView after XLS waveform simulation."
+        },
+        "rtlStudio.dslxStdlibPath": {
+          "type": "string",
+          "default": "",
+          "scope": "application",
+          "description": "Optional path to the DSLX standard library directory (--dslx_stdlib_path)."
+        },
+        "rtlStudio.dslxLsPath": {
+          "type": "string",
+          "default": "",
+          "scope": "application",
+          "description": "Optional path to the dslx_ls language server binary. Leave blank to auto-detect from xlsPath or PATH."
+        },
+        "rtlStudio.xlsCompileArgs": {
+          "type": "string",
+          "default": "",
+          "scope": "application",
+          "description": "Additional CLI arguments passed to Google XLS ir_converter_main during DSLX compilation."
+        },
+        "rtlStudio.xlsSimArgs": {
+          "type": "string",
+          "default": "",
+          "scope": "application",
+          "description": "Additional CLI arguments passed to Google XLS interpreter_main during DSLX test runs."
         }
       }
     },
@@ -914,7 +1181,10 @@
     "ghdl",
     "pipelinec",
     "pypeline",
-    "hls"
+    "hls",
+    "dslx",
+    "xls",
+    "google-xls"
   ],
   "extensionDependencies": [
     "lramseyer.vaporview"

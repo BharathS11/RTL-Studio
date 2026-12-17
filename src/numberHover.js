@@ -19,8 +19,28 @@ function parseNumericLiteral(raw) {
   const s = raw.trim();
   if (!s) return null;
 
+  // 0. Google XLS DSLX typed numeric literal: u32:0xFF, s8:-2, bits[16]:666, uN[12]:0b1010
+  let m = s.match(/^(?:([us])(\d+)|([us])N\[(\d+)\]|bits\[(\d+)\]):\s*(.+)$/);
+  if (m) {
+    const isSigned = m[1] === 's' || m[3] === 's';
+    const width = parseInt(m[2] || m[4] || m[5], 10);
+    const inner = parseNumericLiteral(m[6]);
+    if (!inner || !width || width <= 0) return null;
+    let val = inner.value;
+    const mask = (1n << BigInt(width)) - 1n;
+    if (val >= 0n) {
+      const masked = val & mask;
+      if (isSigned && (masked & (1n << BigInt(width - 1))) !== 0n) {
+        val = masked - (1n << BigInt(width));
+      } else {
+        val = masked;
+      }
+    }
+    return { value: val, width, isSigned: isSigned || val < 0n, raw: s };
+  }
+
   // 1. Verilog / SystemVerilog sized or unsized based literal: 16'h029A, 8'sb1010_0101, 'd666, 32'shFFFF_FFFF
-  let m = s.match(/^([+-])?\s*(\d+)?\s*'([sS])?([bBoOdDhH])\s*([0-9a-fA-F_]+)$/);
+  m = s.match(/^([+-])?\s*(\d+)?\s*'([sS])?([bBoOdDhH])\s*([0-9a-fA-F_]+)$/);
   if (m) {
     const neg = m[1] === '-';
     const width = m[2] ? parseInt(m[2], 10) : null;
@@ -171,7 +191,7 @@ function extractNumberLiteralAtPosition(lineText, col) {
 
   // Ordered from most specific (sized/based/prefixed) to plain decimal.
   // Lookbehind / lookahead ensures we never match digits inside identifiers like `rtl_1` or `uint32_t`.
-  const tokenRe = /(?<![A-Za-z0-9_$])(?:\d*\s*'[sS]?[bBoOdDhH]\s*[0-9a-fA-F_]+|\d*[uUsS]?[bBoOxXdD]"[0-9a-fA-F_]+"|\d+#[0-9a-fA-F_]+#|"[01][01_]+"|0[xXbBoO][0-9a-fA-F_]+[uUlL]*|\d[\d_]*[uUlL]*)(?![A-Za-z0-9_$])/g;
+  const tokenRe = /(?<![A-Za-z0-9_$])(?:(?:[us]\d+|[us]N\[\d+\]|bits\[\d+\]):\s*-?(?:0[xXbBoO][0-9a-fA-F_]+|\d[\d_]*)|\d*\s*'[sS]?[bBoOdDhH]\s*[0-9a-fA-F_]+|\d*[uUsS]?[bBoOxXdD]"[0-9a-fA-F_]+"|\d+#[0-9a-fA-F_]+#|"[01][01_]+"|0[xXbBoO][0-9a-fA-F_]+[uUlL]*|\d[\d_]*[uUlL]*)(?![A-Za-z0-9_$])/g;
 
   let m;
   while ((m = tokenRe.exec(lineText)) !== null) {
@@ -256,7 +276,7 @@ function evaluateConstExpr(exprStr, lookupSym = null, depth = 0) {
 
     // Numeric literals (SV based, VHDL bit-string/based, C/Py 0x/0b/0o, plain decimal)
     const rest = src.slice(i);
-    const numM = rest.match(/^(?:\d*\s*'[sS]?[bBoOdDhH]\s*[0-9a-fA-F_]+|\d*[uUsS]?[bBoOxXdD]"[0-9a-fA-F_]+"|\d+#[0-9a-fA-F_]+#|"[01][01_]+"|0[xXbBoO][0-9a-fA-F_]+[uUlL]*|\d[\d_]*[uUlL]*)/);
+    const numM = rest.match(/^(?:(?:[us]\d+|[us]N\[\d+\]|bits\[\d+\]):\s*-?(?:0[xXbBoO][0-9a-fA-F_]+|\d[\d_]*)|\d*\s*'[sS]?[bBoOdDhH]\s*[0-9a-fA-F_]+|\d*[uUsS]?[bBoOxXdD]"[0-9a-fA-F_]+"|\d+#[0-9a-fA-F_]+#|"[01][01_]+"|0[xXbBoO][0-9a-fA-F_]+[uUlL]*|\d[\d_]*[uUlL]*)/);
     if (numM) {
       // Reject floating point literals like 25.0
       if (/^\d[\d_]*$/.test(numM[0]) && rest[numM[0].length] === '.') return null;

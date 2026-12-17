@@ -49,6 +49,14 @@ const TOOL_ARG_SPECS = [
     simKey: 'pipelinecSimArgs',
     compilePlaceholder: 'e.g. --comb --top top --part xc7a35ticsg324-1l',
     simPlaceholder: 'e.g. --sim --verilator'
+  },
+  {
+    tool: 'xls',
+    label: 'Google XLS (DSLX)',
+    compileKey: 'xlsCompileArgs',
+    simKey: 'xlsSimArgs',
+    compilePlaceholder: 'e.g. --pipeline_stages=2 --delay_model=asap7',
+    simPlaceholder: 'e.g. --compare=jit --test_filter=add'
   }
 ];
 

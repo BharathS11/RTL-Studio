@@ -35,7 +35,7 @@ VSIX_MANIFEST = f"""<?xml version="1.0" encoding="utf-8"?>
     <Identity Language="en-US" Id="{NAME}" Version="{VERSION}" Publisher="{PUBLISHER}" />
     <DisplayName>{DISPLAY_NAME}</DisplayName>
     <Description xml:space="preserve">{DESCRIPTION}</Description>
-    <Tags>systemverilog,verilog,vhdl,pipelinec,pypeline,hdl,rtl,fpga,asic,schematic,yosys,slang,ghdl</Tags>
+    <Tags>systemverilog,verilog,vhdl,pipelinec,pypeline,dslx,xls,hdl,rtl,fpga,asic,schematic,yosys,slang,ghdl</Tags>
     <Categories>Programming Languages,Visualization,Linters,Formatters</Categories>
     <GalleryFlags>Public</GalleryFlags>
     <Properties>
@@ -69,6 +69,7 @@ INCLUDE_FILES = [
     ("language-configuration-vhdl.json", "extension/language-configuration-vhdl.json"),
     ("language-configuration-pipelinec.json", "extension/language-configuration-pipelinec.json"),
     ("language-configuration-pypeline.json", "extension/language-configuration-pypeline.json"),
+    ("language-configuration-dslx.json", "extension/language-configuration-dslx.json"),
 ]
 for sub in ("src", "media", "syntaxes", "scripts"):
     sub_dir = ROOT / sub

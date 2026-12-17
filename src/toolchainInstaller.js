@@ -221,7 +221,7 @@ async function saveDetectedToolchainPaths(yosysPath, { logger, overwrite = false
  * @returns {Promise<string|null>} Installed tool binary path, or null on failure/cancel.
  */
 async function runStandaloneToolInstaller(context, tool, { logger, onConfigured, installDir, toolVersion } = {}) {
-  if (tool !== 'ghdl' && tool !== 'dot' && tool !== 'verible' && tool !== 'pipelinec') {
+  if (tool !== 'ghdl' && tool !== 'dot' && tool !== 'verible' && tool !== 'pipelinec' && tool !== 'xls') {
     vscode.window.showErrorMessage(`Unsupported tool for the standalone installer: ${tool}`);
     return null;
   }
@@ -246,8 +246,8 @@ async function runStandaloneToolInstaller(context, tool, { logger, onConfigured,
     ? ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', scriptPath, '-InstallDir', targetDir]
     : [scriptPath, targetDir];
   if (toolVersion) {
-    const flagName = tool === 'ghdl' ? 'ghdl' : tool === 'verible' ? 'verible' : tool === 'pipelinec' ? 'pipelinec' : 'graphviz';
-    const psName = tool === 'ghdl' ? 'Ghdl' : tool === 'verible' ? 'Verible' : tool === 'pipelinec' ? 'Pipelinec' : 'Graphviz';
+    const flagName = tool === 'ghdl' ? 'ghdl' : tool === 'verible' ? 'verible' : tool === 'pipelinec' ? 'pipelinec' : tool === 'xls' ? 'xls' : 'graphviz';
+    const psName = tool === 'ghdl' ? 'Ghdl' : tool === 'verible' ? 'Verible' : tool === 'pipelinec' ? 'Pipelinec' : tool === 'xls' ? 'Xls' : 'Graphviz';
     args.push(isWin ? `-${psName}Version` : `--${flagName}-version`, toolVersion);
   }
 
@@ -257,7 +257,9 @@ async function runStandaloneToolInstaller(context, tool, { logger, onConfigured,
       ? 'Verible'
       : tool === 'pipelinec'
         ? 'PipelineC / Pypeline'
-        : 'Graphviz (dot)';
+        : tool === 'xls'
+          ? 'Google XLS (DSLX)'
+          : 'Graphviz (dot)';
   const envKey = tool === 'verible'
     ? 'RTL_STUDIO_VERIBLE_FORMAT_PATH='
     : `RTL_STUDIO_${tool.toUpperCase()}_PATH=`;
@@ -297,7 +299,7 @@ async function promptInstallDirectory(tool) {
   if (typeof vscode.window.showOpenDialog !== 'function') {
     return defaultDir;
   }
-  const label = tool === 'ghdl' ? 'GHDL' : tool === 'verible' ? 'Verible' : tool === 'pipelinec' ? 'PipelineC / Pypeline' : 'Graphviz';
+  const label = tool === 'ghdl' ? 'GHDL' : tool === 'verible' ? 'Verible' : tool === 'pipelinec' ? 'PipelineC / Pypeline' : tool === 'xls' ? 'Google XLS (DSLX)' : 'Graphviz';
   const picked = await vscode.window.showOpenDialog({
     defaultUri: vscode.Uri.file(defaultDir),
     canSelectFiles: false,

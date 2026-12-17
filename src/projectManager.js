@@ -3,7 +3,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { isHdlFile, isVhdlFile, isPipelinecFile, isPypelineFile } = require('./hdlIndex');
+const { isHdlFile, isVhdlFile, isPipelinecFile, isPypelineFile, isDslxFile } = require('./hdlIndex');
 const settingsStore = require('./settingsStore');
 const {
   normalizeLanguageStandards,
@@ -72,6 +72,7 @@ function shouldSkipDir(name) {
     name === 'xsim.dir' ||
     name === 'oss-cad-suite' ||
     name === 'pipelinec_output' ||
+    name === 'xls_output' ||
     name === '__pycache__' ||
     name.endsWith('.sim') ||
     name.endsWith('.cache') ||
@@ -784,7 +785,8 @@ class RtlProjectManager {
         const lower = s.name.toLowerCase();
         const inTbDir = /(?:^|[/\\])tb(?:[/\\]|$)/i.test(s.file);
         const isPipelinecMain = Boolean((s.isPipelinec || s.isPypeline) && s.isMain);
-        if (isPipelinecMain || lower.startsWith('tb_') || lower.endsWith('_tb') || lower.includes('testbench') || inTbDir) {
+        const isDslxEntry = Boolean(s.isDslx && (s.isDslxTest || s.isDslxPub || s.isDslxProc));
+        if (isPipelinecMain || isDslxEntry || lower.startsWith('tb_') || lower.endsWith('_tb') || lower.includes('testbench') || inTbDir) {
           if (!seen.has(s.name)) {
             seen.add(s.name);
             entries.push({
@@ -793,7 +795,9 @@ class RtlProjectManager {
               line: s.line,
               isVhdl: s.isVhdl,
               isPipelinec: Boolean(s.isPipelinec),
-              isPypeline: Boolean(s.isPypeline)
+              isPypeline: Boolean(s.isPypeline),
+              isDslx: Boolean(s.isDslx),
+              isDslxTest: Boolean(s.isDslxTest)
             });
           }
         }
@@ -804,7 +808,8 @@ class RtlProjectManager {
     for (const f of this.getResolvedLibraryFiles()) {
       const isPc = isPipelinecFile(f.absPath);
       const isPyp = isPypelineFile(f.absPath);
-      if (f.library.toLowerCase() === 'tb' || /^tb_|_tb\.|testbench|sim_/i.test(path.basename(f.absPath)) || isPc || isPyp) {
+      const isDslx = isDslxFile(f.absPath);
+      if (f.library.toLowerCase() === 'tb' || /^tb_|_tb\.|testbench|sim_/i.test(path.basename(f.absPath)) || isPc || isPyp || isDslx) {
         const base = path.basename(f.absPath, path.extname(f.absPath));
         if (!seen.has(base) && !entries.some(e => path.resolve(e.file) === path.resolve(f.absPath))) {
           seen.add(base);
@@ -814,19 +819,21 @@ class RtlProjectManager {
             line: 0,
             isVhdl: f.isVhdl,
             isPipelinec: isPc,
-            isPypeline: isPyp
+            isPypeline: isPyp,
+            isDslx
           });
         }
       }
     }
 
-    // 3. Fallback: scan active project's RTL source folders for tb_* / *_tb or PipelineC/Pypeline files not yet indexed
+    // 3. Fallback: scan active project's RTL source folders for tb_* / *_tb or PipelineC/Pypeline/DSLX files not yet indexed
     for (const absFile of this.getProjectSourceFiles()) {
       const base = path.basename(absFile, path.extname(absFile));
       const inTbDir = /(?:^|[/\\])tb(?:[/\\]|$)/i.test(absFile);
       const isPc = isPipelinecFile(absFile);
       const isPyp = isPypelineFile(absFile);
-      if (/^tb_|_tb$|testbench|^sim_/i.test(base) || inTbDir || isPc || isPyp) {
+      const isDslx = isDslxFile(absFile);
+      if (/^tb_|_tb$|testbench|^sim_/i.test(base) || inTbDir || isPc || isPyp || isDslx) {
         if (!seen.has(base) && !entries.some(e => path.resolve(e.file) === path.resolve(absFile))) {
           seen.add(base);
           entries.push({
@@ -835,7 +842,8 @@ class RtlProjectManager {
             line: 0,
             isVhdl: isVhdlFile(absFile),
             isPipelinec: isPc,
-            isPypeline: isPyp
+            isPypeline: isPyp,
+            isDslx
           });
         }
       }
@@ -1078,7 +1086,7 @@ class RtlProjectManager {
 
   exportBundle(extensionSettings) {
     return {
-      version: '0.11.2',
+      version: '0.12.0',
       exportedAt: new Date().toISOString(),
       activeProject: this.activeProjectName,
       projects: this.projects,

@@ -1,6 +1,6 @@
 # RTLStudio — Project Overview & Detailed Design Specification
 
-> **Purpose:** Self-contained engineering handoff and architecture specification for any AI agent or developer taking over work on **RTLStudio**. Reading this document provides everything needed to understand the project from its initial release (`0.1.0`) to the current state (`0.10.3`), locate all files, understand dependencies and dataflows, run tests, avoid known pitfalls, and ship new releases.
+> **Purpose:** Self-contained engineering handoff and architecture specification for any AI agent or developer taking over work on **RTLStudio**. Reading this document provides everything needed to understand the project from its initial release (`0.1.0`) to the current state (`0.12.0`), locate all files, understand dependencies and dataflows, run tests, avoid known pitfalls, and ship new releases.
 
 ---
 
@@ -15,7 +15,7 @@
 | **Git Remote** | `https://github.com/fpga2K/RTL-Studio.git` (branch: `main`) |
 | **License** | MIT |
 | **VS Code Engine** | `^1.80.0` |
-| **Current Version** | `0.10.3` |
+| **Current Version** | `0.12.0` |
 | **Runtime npm Dependencies** | **Zero** (no `dependencies` or `node_modules`; pure Node.js built-ins + `vscode` API) |
 | **Extension Dependency** | `lramseyer.vaporview` (for `.fst`, `.vcd`, `.ghw` waveform viewing) |
 
@@ -34,7 +34,7 @@ RTLStudio is a VS Code HDL IDE extension with interactive block diagrams and FSM
 
 ---
 
-## 2. Release Evolution (`0.1.0` to `0.10.3`)
+## 2. Release Evolution (`0.1.0` to `0.12.0`)
 
 - **v0.1.0 — Initial Release:** Yosys `read_slang` RTL schematic viewer with bidirectional source-code cross-probing.
 - **v0.2.0 — Landscape Flow & IEEE Symbols:** Graphviz `dot` (`rankdir=LR`) layout, IEEE gate symbols (`AND`, `OR`, `XOR`/`XNOR`, `NOT`, `BUF`, `MUX`, `DFF`, ALU/comparators), Yosys-style port flags, **Hide clk/rst** toggle.
@@ -376,7 +376,11 @@ node generate-fixtures.js  # refresh fixtures from real Yosys/slang/GHDL elabora
    - `syntaxes/pipelinec.tmLanguage.json`, `syntaxes/pipelinec.injection.tmLanguage.json` (`injectTo: source.c, source.cpp`), `syntaxes/pypeline.tmLanguage.json`, and `syntaxes/pypeline.injection.tmLanguage.json` (`injectTo: source.python`) provide highlighting without overriding ordinary C/Python files.
    - `scripts/install-pipelinec.sh` and `scripts/install-pipelinec.ps1` provide one-click installation wired through `src/toolchainInstaller.js` and `src/sidebarViews.js`.
 11. **Hover-Over Number Base Conversion (`v0.11.2`):**
-   - `src/numberHover.js` is a pure (no-`vscode`) module implementing multi-language numeric literal parsing (SV/Verilog, VHDL, C/PipelineC, Python/Pypeline), a safe `BigInt` recursive-descent static constant expression evaluator (supporting nested `parameter`/`localparam`/`generic`/`constant`/`#define` references and `$clog2`), and Hex/Decimal/Unsigned/Octal/Binary Markdown hover formatting wired into `registerHoverProvider` in `src/hdlLanguageFeatures.js`.
+   - `src/numberHover.js` is a pure (no-`vscode`) module implementing multi-language numeric literal parsing (SV/Verilog, VHDL, C/PipelineC, Python/Pypeline, DSLX), a safe `BigInt` recursive-descent static constant expression evaluator (supporting nested `parameter`/`localparam`/`generic`/`constant`/`#define` references and `$clog2`), and Hex/Decimal/Unsigned/Octal/Binary Markdown hover formatting wired into `registerHoverProvider` in `src/hdlLanguageFeatures.js`.
+12. **Google XLS / DSLX Support (`v0.12.0`):**
+   - `src/xlsSupport.js` is the pure (no-`vscode`) module for `.x` DSLX detection, comment/string masking, symbol & call/spawn hierarchy parsing, XLS toolchain binary discovery (`interpreter_main`, `ir_converter_main`, `opt_main`, `codegen_main`, `dslx_fmt`, `dslx_ls`), CLI flag builders, Verilog port parsing, automatic Verilator SystemVerilog `.fst` harness generation, and waveform discovery.
+   - `syntaxes/dslx.tmLanguage.json` and `language-configuration-dslx.json` provide DSLX syntax highlighting and editor behavior; `scripts/install-xls.sh` and `scripts/install-xls.ps1` provide one-click GitHub Release installation wired through `src/toolchainInstaller.js` and `src/sidebarViews.js`.
+   - `src/extension.js` implements the single unified **Run Full XLS Flow** (`rtlStudio.xlsFullFlow`: DSLX → IR → Opt → SV/V → Block Diagram → Verilator Waveform → VaporView) alongside standalone synthesis, interpreter test, waveform simulation, schematic, and optional `dslx_ls` LSP commands.
 
 ---
 

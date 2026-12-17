@@ -19,11 +19,20 @@ class HierarchyNode extends vscode.TreeItem {
     this.isVhdl = isVhdl;
     this.isPipelinec = Boolean(unitMeta.isPipelinec);
     this.isPypeline = Boolean(unitMeta.isPypeline);
+    this.isDslx = Boolean(unitMeta.isDslx);
+    this.isDslxProc = Boolean(unitMeta.isDslxProc);
+    this.isDslxTest = Boolean(unitMeta.isDslxTest);
     this.clockMhz = unitMeta.clockMhz || null;
     this.isSelectedTop = isSelectedTop;
 
     const baseDesc = label === moduleType ? '' : `: ${moduleType}`;
-    const langBadge = this.isPipelinec ? 'PC' : this.isPypeline ? 'PYP' : '';
+    const langBadge = this.isDslx
+      ? (this.isDslxTest ? 'DSLX test' : this.isDslxProc ? 'DSLX proc' : 'DSLX')
+      : this.isPipelinec
+        ? 'PC'
+        : this.isPypeline
+          ? 'PYP'
+          : '';
     const mhzSuffix = this.clockMhz ? ` @${this.clockMhz}MHz` : '';
     const tagSuffix = langBadge ? ` (${langBadge}${mhzSuffix})` : '';
     this.description = isSelectedTop
@@ -32,16 +41,20 @@ class HierarchyNode extends vscode.TreeItem {
     this.tooltip = `${label} (${moduleType})${langBadge ? ` [${langBadge}${mhzSuffix}]` : ''}${isSelectedTop ? ' [Selected Project Top]' : ''} — ${file || 'external'}:${(line || 0) + 1}`;
     this.iconPath = isSelectedTop
       ? new vscode.ThemeIcon('pass-filled', new vscode.ThemeColor('charts.green'))
-      : (this.isPipelinec || this.isPypeline)
-        ? new vscode.ThemeIcon(hasChildren ? 'symbol-function' : 'symbol-method', new vscode.ThemeColor('charts.orange'))
-        : new vscode.ThemeIcon(hasChildren ? 'symbol-module' : 'symbol-class');
+      : this.isDslx
+        ? new vscode.ThemeIcon(this.isDslxTest ? 'beaker' : this.isDslxProc ? 'circuit-board' : 'symbol-function', new vscode.ThemeColor('charts.blue'))
+        : (this.isPipelinec || this.isPypeline)
+          ? new vscode.ThemeIcon(hasChildren ? 'symbol-function' : 'symbol-method', new vscode.ThemeColor('charts.orange'))
+          : new vscode.ThemeIcon(hasChildren ? 'symbol-module' : 'symbol-class');
     this.contextValue = isSelectedTop
       ? 'selectedTopUnit'
-      : this.isPipelinec
-        ? 'pipelinecUnit'
-        : this.isPypeline
-          ? 'pypelineUnit'
-          : (isVhdl ? 'vhdlUnit' : 'svUnit');
+      : this.isDslx
+        ? 'dslxUnit'
+        : this.isPipelinec
+          ? 'pipelinecUnit'
+          : this.isPypeline
+            ? 'pypelineUnit'
+            : (isVhdl ? 'vhdlUnit' : 'svUnit');
     this.unitName = moduleType;
 
     if (file) {
