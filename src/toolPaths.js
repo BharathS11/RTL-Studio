@@ -59,15 +59,79 @@ function binDirOf(p) {
   return path.dirname(expandHome(p));
 }
 
-/** Default install location of a tool in the user's home directory. */
-function getDefaultToolPath(tool) {
-  return path.join(os.homedir(), 'oss-cad-suite', 'bin', exeName(tool));
+/** Canonical common root folder name for all RTL Studio toolchain installs. */
+const RTLSTUDIO_ROOT_NAME = 'rtlstudio';
+
+/**
+ * Normalize a user-chosen installation directory so all RTL Studio tools live
+ * under a common `rtlstudio/` root folder without double-nesting
+ * (`.../rtlstudio/rtlstudio`).
+ */
+function resolveRtlStudioInstallRoot(baseDir) {
+  const expanded = expandHome(baseDir) || os.homedir();
+  const resolved = path.resolve(expanded);
+  if (path.basename(resolved).toLowerCase() === RTLSTUDIO_ROOT_NAME) {
+    return resolved;
+  }
+  return path.join(resolved, RTLSTUDIO_ROOT_NAME);
 }
 
-/** Other conventional OSS CAD Suite locations, checked only when nothing else matched. */
+/**
+ * Verify that the current process has write permission to create/modify files
+ * inside `dirPath` (walking up to the nearest existing ancestor if `dirPath`
+ * does not exist yet). Uses both `fs.accessSync(W_OK)` and a real probe file
+ * create/unlink so macOS ACLs/SIP and Windows NTFS ACLs are accurately caught.
+ *
+ * @returns {{ writable: boolean, checkedDir: string, reason: string }}
+ */
+function checkDirectoryWritable(dirPath) {
+  const expanded = expandHome(dirPath);
+  if (!expanded) {
+    return { writable: false, checkedDir: '', reason: 'No installation directory specified.' };
+  }
+  let cur = path.resolve(expanded);
+  while (cur && !fs.existsSync(cur)) {
+    const parent = path.dirname(cur);
+    if (parent === cur) break;
+    cur = parent;
+  }
+  if (!cur || !fs.existsSync(cur)) {
+    return { writable: false, checkedDir: expanded, reason: 'Parent directory does not exist.' };
+  }
+  try {
+    const st = fs.statSync(cur);
+    if (!st.isDirectory()) {
+      return { writable: false, checkedDir: cur, reason: 'Target path is not a directory.' };
+    }
+    fs.accessSync(cur, fs.constants.W_OK);
+    const probe = path.join(cur, `.rtl_studio_write_probe_${process.pid}_${Date.now()}`);
+    const fd = fs.openSync(probe, 'wx');
+    fs.closeSync(fd);
+    fs.unlinkSync(probe);
+    return { writable: true, checkedDir: cur, reason: '' };
+  } catch (err) {
+    const code = err && err.code ? err.code : 'EACCES';
+    const msg = err && err.message ? err.message : 'Permission denied';
+    return { writable: false, checkedDir: cur, reason: `${code}: ${msg}` };
+  }
+}
+
+/** Default install location of a tool in the user's home directory (`~/rtlstudio/oss-cad-suite/bin`). */
+function getDefaultToolPath(tool) {
+  return path.join(os.homedir(), RTLSTUDIO_ROOT_NAME, 'oss-cad-suite', 'bin', exeName(tool));
+}
+
+/** Other conventional OSS CAD Suite & standalone tool locations, checked only when nothing else matched. */
 function knownInstallDirs() {
   const home = os.homedir();
+  const rtlRoot = path.join(home, RTLSTUDIO_ROOT_NAME);
   return [
+    // Common ~/rtlstudio/ root (current default for all installers)
+    path.join(rtlRoot, 'oss-cad-suite', 'bin'),
+    path.join(rtlRoot, 'ghdl', 'bin'),
+    path.join(rtlRoot, 'graphviz', 'bin'),
+    path.join(rtlRoot, 'verible', 'bin'),
+    // Legacy home-directory layouts
     path.join(home, 'oss-cad-suite', 'bin'),
     path.join(home, 'Documents', 'oss-cad-suite', 'bin'),
     path.join(home, '.rtl-studio', 'oss-cad-suite', 'bin'),
@@ -138,7 +202,9 @@ function resolveExecutableInPath(tool, rawPath) {
       for (const candidate of [
         path.join(expanded, exe),
         path.join(expanded, 'bin', exe),
-        path.join(expanded, 'oss-cad-suite', 'bin', exe)
+        path.join(expanded, 'oss-cad-suite', 'bin', exe),
+        path.join(expanded, RTLSTUDIO_ROOT_NAME, 'oss-cad-suite', 'bin', exe),
+        path.join(expanded, RTLSTUDIO_ROOT_NAME, tool, 'bin', exe)
       ]) {
         if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
           return candidate;
@@ -178,7 +244,16 @@ function toolCandidates(tool, configuredPath, yosysPath) {
   const explicit = resolveExecutableInPath(tool, configuredPath);
   if (explicit) push(explicit);
   const fromYosys = binDirOf(resolveExecutableInPath('yosys', yosysPath));
-  if (fromYosys) push(path.join(fromYosys, exe));
+  if (fromYosys) {
+    push(path.join(fromYosys, exe));
+    // Also check sibling tool directories under the same common rtlstudio/ root
+    // (e.g. <custom>/rtlstudio/oss-cad-suite/bin/yosys -> <custom>/rtlstudio/verible/bin/...).
+    const suiteRoot = path.dirname(fromYosys);
+    const parentRoot = path.dirname(suiteRoot);
+    for (const sub of ['verible', 'ghdl', 'graphviz']) {
+      push(path.join(parentRoot, sub, 'bin', exe));
+    }
+  }
   for (const dir of knownInstallDirs()) push(path.join(dir, exe));
   push(exe);
   return out;
@@ -277,10 +352,13 @@ function buildToolEnv(toolchain, extraEnv) {
 module.exports = {
   TOOLS,
   SETTING_KEYS,
+  RTLSTUDIO_ROOT_NAME,
   exeName,
   expandHome,
   isExplicitPath,
   binDirOf,
+  resolveRtlStudioInstallRoot,
+  checkDirectoryWritable,
   getDefaultToolPath,
   knownInstallDirs,
   ghdlYosysPluginPath,

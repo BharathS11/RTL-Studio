@@ -1,20 +1,23 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Automated installer for RTL Studio dependencies (OSS CAD Suite: yosys, slang, dot, ghdl).
-# Usage: ./scripts/install-deps.sh [install_dir] [--with-vaporview] [--force]
-# Defaults to installing into $HOME (creating $HOME/oss-cad-suite/bin/yosys).
+# Automated installer for RTL Studio dependencies (OSS CAD Suite: yosys, slang, dot, ghdl + Verible).
+# Usage: ./scripts/install-deps.sh [install_dir] [--with-vaporview] [--skip-verible] [--force]
+# Defaults to installing into $HOME/rtlstudio (creating $HOME/rtlstudio/oss-cad-suite/ and $HOME/rtlstudio/verible/).
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 INSTALL_DIR="${HOME}"
 WITH_VAPORVIEW=0
+SKIP_VERIBLE=0
 FORCE=0
 
 for arg in "$@"; do
   case "$arg" in
     --with-vaporview) WITH_VAPORVIEW=1 ;;
+    --skip-verible) SKIP_VERIBLE=1 ;;
     --force) FORCE=1 ;;
     -h|--help)
-      echo "Usage: $0 [install_dir] [--with-vaporview] [--force]"
+      echo "Usage: $0 [install_dir] [--with-vaporview] [--skip-verible] [--force]"
       exit 0
       ;;
     *)
@@ -28,6 +31,34 @@ case "$INSTALL_DIR" in
   "~") INSTALL_DIR="${HOME}" ;;
   "~/"*) INSTALL_DIR="${HOME}/${INSTALL_DIR#~/}" ;;
 esac
+
+# Normalize all tools under a common rtlstudio/ root folder (without double-nesting)
+INSTALL_DIR="${INSTALL_DIR%/}"
+if [ -z "$INSTALL_DIR" ]; then INSTALL_DIR="/"; fi
+BASE_LOWER="$(basename "$INSTALL_DIR" | tr '[:upper:]' '[:lower:]')"
+if [ "$BASE_LOWER" != "rtlstudio" ]; then
+  INSTALL_DIR="${INSTALL_DIR}/rtlstudio"
+fi
+
+check_writable_dir() {
+  local target="$1"
+  local probe_dir="$target"
+  while [ ! -e "$probe_dir" ] && [ "$probe_dir" != "/" ] && [ "$probe_dir" != "." ]; do
+    probe_dir="$(dirname "$probe_dir")"
+  done
+  if [ ! -d "$probe_dir" ] || [ ! -w "$probe_dir" ]; then
+    echo "[RTL Studio] WARNING: No write permission to installation folder '${target}' (checked '${probe_dir}'). Please choose a writable folder or fix directory permissions." >&2
+    exit 1
+  fi
+  local probe_file="${probe_dir}/.rtl_studio_write_probe_$$"
+  if ! ( : > "$probe_file" ) 2>/dev/null; then
+    echo "[RTL Studio] WARNING: No write permission to installation folder '${target}' (cannot create files in '${probe_dir}'). Please choose a writable folder or fix directory permissions." >&2
+    exit 1
+  fi
+  rm -f "$probe_file" 2>/dev/null || true
+}
+
+check_writable_dir "$INSTALL_DIR"
 
 OS_RAW="$(uname -s)"
 ARCH_RAW="$(uname -m)"
@@ -88,11 +119,29 @@ verify_ghdl() {
   fi
 }
 
+install_verible_if_enabled() {
+  if [ "$SKIP_VERIBLE" -eq 1 ]; then
+    return 0
+  fi
+  local verible_script="${SCRIPT_DIR}/install-verible.sh"
+  if [ ! -f "$verible_script" ]; then
+    echo "[RTL Studio] Warning: Verible installer script not found at ${verible_script}." >&2
+    return 0
+  fi
+  echo "[RTL Studio] Installing Verible (SystemVerilog formatter & style linter) into ${INSTALL_DIR}/verible..."
+  local v_args=("$INSTALL_DIR")
+  if [ "$FORCE" -eq 1 ]; then
+    v_args+=(--force)
+  fi
+  bash "$verible_script" "${v_args[@]}"
+}
+
 # Check if already installed in target directory (verifies yosys and ghdl)
 if [ "$FORCE" -eq 0 ] && [ -x "$YOSYS_BIN" ] && "$YOSYS_BIN" -V >/dev/null 2>&1; then
   echo "[RTL Studio] OSS CAD Suite is already installed at ${SUITE_DIR}"
   "$YOSYS_BIN" -V
   verify_ghdl
+  install_verible_if_enabled
   echo "RTL_STUDIO_YOSYS_PATH=${YOSYS_BIN}"
   exit 0
 fi
@@ -213,4 +262,5 @@ fi
 echo "[RTL Studio] Verifying installed toolchain (yosys, slang, dot, ghdl):"
 "$YOSYS_BIN" -V
 verify_ghdl
+install_verible_if_enabled
 echo "RTL_STUDIO_YOSYS_PATH=${YOSYS_BIN}"

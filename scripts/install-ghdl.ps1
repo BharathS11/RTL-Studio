@@ -24,6 +24,39 @@ $ToolExe = "ghdl.exe"
 $ArchiveName = "ghdl-mcode-$GhdlVersion-ucrt64.zip"
 $DownloadUrl = "https://github.com/ghdl/ghdl/releases/download/v$GhdlVersion/$ArchiveName"
 
+# Normalize all tools under a common rtlstudio\ root folder (without double-nesting).
+$trimmedDir = $InstallDir.TrimEnd('\', '/')
+if (-not $trimmedDir) { $trimmedDir = $env:USERPROFILE }
+if ((Split-Path -Leaf $trimmedDir).ToLowerInvariant() -ne "rtlstudio") {
+  $InstallDir = Join-Path $trimmedDir "rtlstudio"
+} else {
+  $InstallDir = $trimmedDir
+}
+
+function Assert-DirWritable {
+  param([string]$Target)
+  $probeDir = $Target
+  while ($probeDir -and -not (Test-Path $probeDir)) {
+    $parent = Split-Path -Parent $probeDir
+    if (-not $parent -or $parent -eq $probeDir) { break }
+    $probeDir = $parent
+  }
+  if (-not $probeDir -or -not (Test-Path $probeDir -PathType Container)) {
+    [Console]::Error.WriteLine("[RTL Studio] WARNING: No write permission to installation folder '$Target' (checked '$probeDir'). Please choose a writable folder or fix directory permissions.")
+    exit 1
+  }
+  $probeFile = Join-Path $probeDir (".rtl_studio_write_probe_" + $PID)
+  try {
+    [IO.File]::WriteAllText($probeFile, "")
+    Remove-Item -Force $probeFile -ErrorAction SilentlyContinue
+  } catch {
+    [Console]::Error.WriteLine("[RTL Studio] WARNING: No write permission to installation folder '$Target' (cannot write to '$probeDir': $($_.Exception.Message)). Please choose a writable folder or fix directory permissions.")
+    exit 1
+  }
+}
+
+Assert-DirWritable -Target $InstallDir
+
 $TargetDir = Join-Path $InstallDir $ToolName
 $ToolBin = Join-Path $TargetDir "bin\$ToolExe"
 

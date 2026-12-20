@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.12.4 — Unified `rtlstudio/` Toolchain Root, Verible in `install-deps` & Write-Permission Checks
+- **Verible Included in Install Toolchain Script (`scripts/install-deps.sh`, `scripts/install-deps.ps1`, `src/toolchainInstaller.js`):**
+  - `install-deps.sh` and `install-deps.ps1` now automatically invoke the sibling `install-verible.{sh,ps1}` script so `verible-verilog-format` and `verible-verilog-lint` are installed together with OSS CAD Suite (pass `--skip-verible` / `-SkipVerible` to skip; `runFullToolchainInstall` passes this flag so step 4 keeps its own Reinstall/Skip prompt).
+  - `runAutomatedInstaller()` now captures `RTL_STUDIO_VERIBLE_FORMAT_PATH=` and automatically records `rtlStudio.veribleFormatPath` and `rtlStudio.veribleLintPath` in Global Settings.
+- **Common `rtlstudio/` Installation Root (`src/toolPaths.js`, `src/toolchainInstaller.js`, `src/extension.js`, `src/xlsSupport.js`, `src/pipelinecSupport.js`, `scripts/install-*.{sh,ps1}`):**
+  - All toolchain installers (`install-deps`, `install-verible`, `install-ghdl`, `install-dot`, `install-pipelinec`, `install-xls`) now normalize any user-chosen folder `<dir>` to `<dir>/rtlstudio/` (without double-nesting if the chosen folder is already named `rtlstudio`), placing tools under `<dir>/rtlstudio/{oss-cad-suite,ghdl,graphviz,verible,PipelineC,xls}` (defaulting to `~/rtlstudio`).
+  - Updated `knownInstallDirs()`, `resolveExecutableInPath()`, `toolCandidates()`, `resolveOptionalBin()`, `resolveXlsToolchain()`, and `resolvePipelinecExecutable()` to probe `~/rtlstudio/...` and sibling `<custom>/rtlstudio/...` folders ahead of legacy paths so **Verify Setup** finds Verible and other tools in any custom `rtlstudio/` location.
+- **Write-Permission Warnings (`src/toolPaths.js`, `src/toolchainInstaller.js`, `scripts/install-*.{sh,ps1}`):**
+  - Added `checkDirectoryWritable()` in `src/toolPaths.js` (checking the nearest existing ancestor with both `fs.accessSync(W_OK)` and a live temp probe file) and `ensureWritableInstallRoot()` in `src/toolchainInstaller.js` so VS Code warns the user before launching any installer and offers **Choose Another Folder** / **Cancel**.
+  - Added `check_writable_dir` (bash) and `Assert-DirWritable` (PowerShell) across all 12 installer scripts to print `[RTL Studio] WARNING: No write permission to installation folder '...'` to stderr and exit non-zero before downloading or cloning if the target folder is not writable.
+- **Tests:** Expanded `test/toolPaths.test.js` with unit and live shell tests covering `resolveRtlStudioInstallRoot`, `checkDirectoryWritable`, custom `rtlstudio/` Verible discovery, and `install-deps.sh` read-only folder warning/exit behavior.
+
 ## 0.12.3 — Full Google XLS `dslx_ls` LSP Wiring & End-to-End XLS/PipelineC Fixes
 - **Full `dslx_ls` (and External LSP) Document Sync & Request Delegation (`src/lspClient.js`, `src/hdlLspManager.js`, `src/hdlLanguageFeatures.js`, `src/xlsSupport.js`, `src/extension.js`):**
   - Wired `textDocument/didOpen`, `didChange` (incremental when supported), `didSave`, and `didClose` notifications for `dslx_ls`, `slang-server`, and `vhdl_ls`, plus immediate sync of already-open editors on LSP startup and lazy `dslx_ls` launch when opening `.x` files mid-session.

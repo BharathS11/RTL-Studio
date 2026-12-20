@@ -413,6 +413,7 @@ function resolveXlsToolchain(configuredPath = '') {
 
   const home = os.homedir();
   const knownRoots = [
+    path.join(home, 'rtlstudio', 'xls'),
     path.join(home, 'xls'),
     path.join(home, '.rtl-studio', 'xls'),
     path.join(home, 'Documents', 'xls'),

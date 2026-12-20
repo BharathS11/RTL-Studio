@@ -1,6 +1,6 @@
 # RTLStudio — Project Overview & Detailed Design Specification
 
-> **Purpose:** Self-contained engineering handoff and architecture specification for any AI agent or developer taking over work on **RTLStudio**. Reading this document provides everything needed to understand the project from its initial release (`0.1.0`) to the current state (`0.12.3`), locate all files, understand dependencies and dataflows, run tests, avoid known pitfalls, and ship new releases.
+> **Purpose:** Self-contained engineering handoff and architecture specification for any AI agent or developer taking over work on **RTLStudio**. Reading this document provides everything needed to understand the project from its initial release (`0.1.0`) to the current state (`0.12.4`), locate all files, understand dependencies and dataflows, run tests, avoid known pitfalls, and ship new releases.
 
 ---
 
@@ -15,7 +15,7 @@
 | **Git Remote** | `https://github.com/fpga2K/RTL-Studio.git` (branch: `main`) |
 | **License** | MIT |
 | **VS Code Engine** | `^1.80.0` |
-| **Current Version** | `0.12.3` |
+| **Current Version** | `0.12.4` |
 | **Runtime npm Dependencies** | **Zero** (no `dependencies` or `node_modules`; pure Node.js built-ins + `vscode` API) |
 | **Extension Dependency** | `lramseyer.vaporview` (for `.fst`, `.vcd`, `.ghw` waveform viewing) |
 
@@ -34,7 +34,7 @@ RTLStudio is a VS Code HDL IDE extension with interactive block diagrams and FSM
 
 ---
 
-## 2. Release Evolution (`0.1.0` to `0.12.3`)
+## 2. Release Evolution (`0.1.0` to `0.12.4`)
 
 - **v0.1.0 — Initial Release:** Yosys `read_slang` RTL schematic viewer with bidirectional source-code cross-probing.
 - **v0.2.0 — Landscape Flow & IEEE Symbols:** Graphviz `dot` (`rankdir=LR`) layout, IEEE gate symbols (`AND`, `OR`, `XOR`/`XNOR`, `NOT`, `BUF`, `MUX`, `DFF`, ALU/comparators), Yosys-style port flags, **Hide clk/rst** toggle.
@@ -381,6 +381,9 @@ node generate-fixtures.js  # refresh fixtures from real Yosys/slang/GHDL elabora
    - `src/xlsSupport.js` is the pure (no-`vscode`) module for `.x` DSLX detection, comment/string masking, symbol & call/spawn hierarchy parsing, XLS toolchain & `stdlib` discovery (`interpreter_main`, `ir_converter_main`, `opt_main`, `codegen_main`, `dslx_fmt`, `dslx_ls`), CLI flag builders, Verilog port parsing, automatic Verilator SystemVerilog harness generation (stripping `__` prefixes from `tbName`), and waveform discovery.
    - `syntaxes/dslx.tmLanguage.json` and `language-configuration-dslx.json` provide DSLX syntax highlighting and editor behavior; `scripts/install-xls.sh` (with macOS Bazel fallback) and `scripts/install-xls.ps1` provide one-click installation wired through `src/toolchainInstaller.js` and `src/sidebarViews.js`.
    - `src/extension.js`, `src/lspClient.js`, `src/hdlLspManager.js`, and `src/hdlLanguageFeatures.js` wire full `dslx_ls` LSP document sync (`didOpen`/`didChange`/`didSave`/`didClose`) and request delegation (definition, symbols, highlights, rename, formatting, document links, inlay hints) alongside **Run Full XLS Flow** (`rtlStudio.xlsFullFlow`: DSLX → IR → Opt → SV/V → Block Diagram → Verilator `.fst`/`.vcd` Waveform → VaporView).
+13. **Unified `rtlstudio/` Toolchain Root, Verible in `install-deps` & Write-Permission Checks (`v0.12.4`):**
+   - `resolveRtlStudioInstallRoot()` and `checkDirectoryWritable()` in `src/toolPaths.js` (plus `ensureWritableInstallRoot()` in `src/toolchainInstaller.js` and `check_writable_dir`/`Assert-DirWritable` across all 12 `scripts/install-*.{sh,ps1}` scripts) normalize every installer target under `<chosen>/rtlstudio/` (no double-nesting) and warn/abort before downloading when the target directory is not writable.
+   - `scripts/install-deps.{sh,ps1}` automatically invokes sibling `install-verible.{sh,ps1}` (unless `--skip-verible`/`-SkipVerible` is passed by the 4-step `runFullToolchainInstall` orchestrator), and `toolCandidates()`/`knownInstallDirs()`/`resolveOptionalBin()` probe `<custom>/rtlstudio/...` and `~/rtlstudio/...` ahead of legacy paths.
 
 ---
 

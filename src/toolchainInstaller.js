@@ -122,7 +122,8 @@ function resolveYosysFromUserSelection(selectedPath) {
   const candidates = [
     path.join(resolved, 'bin', exeName),
     path.join(resolved, exeName),
-    path.join(resolved, 'oss-cad-suite', 'bin', exeName)
+    path.join(resolved, 'oss-cad-suite', 'bin', exeName),
+    path.join(resolved, toolPaths.RTLSTUDIO_ROOT_NAME, 'oss-cad-suite', 'bin', exeName)
   ];
   for (const c of candidates) {
     if (fs.existsSync(c) && fs.statSync(c).isFile()) {
@@ -236,10 +237,15 @@ async function runStandaloneToolInstaller(context, tool, { logger, onConfigured,
     return null;
   }
 
-  const targetDir = installDir || (await promptInstallDirectory(tool));
+  let targetDir = installDir ? toolPaths.resolveRtlStudioInstallRoot(installDir) : (await promptInstallDirectory(tool));
   if (!targetDir) {
     if (logger) logger.warn(`${tool} installation cancelled before selecting directory.`);
     return null;
+  }
+  if (installDir) {
+    const verified = await ensureWritableInstallRoot(targetDir, tool, logger);
+    if (!verified) return null;
+    targetDir = verified;
   }
 
   const args = isWin
@@ -292,28 +298,63 @@ async function runStandaloneToolInstaller(context, tool, { logger, onConfigured,
 }
 
 /**
- * Ask the user to select the installation directory (defaulting to their home directory).
+ * Check write permissions for `rawDir` (normalized into `<dir>/rtlstudio`).
+ * If not writable, warns the user and lets them choose another folder or cancel.
+ */
+async function ensureWritableInstallRoot(rawDir, label, logger) {
+  const rootDir = toolPaths.resolveRtlStudioInstallRoot(rawDir);
+  const perm = toolPaths.checkDirectoryWritable(rootDir);
+  if (perm.writable) return rootDir;
+  const warnMsg = `RTL Studio does not have write permission to installation folder "${rootDir}" (checked "${perm.checkedDir}": ${perm.reason}). Choose a writable folder or fix directory permissions.`;
+  if (logger) logger.warn(warnMsg);
+  const choice = await vscode.window.showWarningMessage(
+    warnMsg,
+    { modal: false },
+    'Choose Another Folder',
+    'Cancel'
+  );
+  if (choice === 'Choose Another Folder') {
+    return promptInstallDirectory(label);
+  }
+  return null;
+}
+
+/**
+ * Ask the user to select the parent installation directory (defaulting to their
+ * home directory). Normalizes the selection to `<chosen>/rtlstudio/` (without
+ * double-nesting) and warns the user if write permission is missing.
  */
 async function promptInstallDirectory(tool) {
   const defaultDir = os.homedir();
   if (typeof vscode.window.showOpenDialog !== 'function') {
-    return defaultDir;
+    return toolPaths.resolveRtlStudioInstallRoot(defaultDir);
   }
-  const label = tool === 'ghdl' ? 'GHDL' : tool === 'verible' ? 'Verible' : tool === 'pipelinec' ? 'PipelineC / Pypeline' : tool === 'xls' ? 'Google XLS (DSLX)' : 'Graphviz';
-  const picked = await vscode.window.showOpenDialog({
-    defaultUri: vscode.Uri.file(defaultDir),
-    canSelectFiles: false,
-    canSelectFolders: true,
-    canSelectMany: false,
-    openLabel: tool
-      ? `Install ${label} Here`
-      : 'Install OSS CAD Suite Here',
-    title: tool
-      ? `Select directory to install ${label} (creates ${tool}/ inside)`
-      : 'Select directory to install OSS CAD Suite (creates oss-cad-suite/ inside)'
-  });
-  if (!picked || !picked[0]) return null;
-  return picked[0].fsPath;
+  const label = tool === 'ghdl' ? 'GHDL' : tool === 'verible' ? 'Verible' : tool === 'pipelinec' ? 'PipelineC / Pypeline' : tool === 'xls' ? 'Google XLS (DSLX)' : tool === 'dot' ? 'Graphviz' : '';
+  const subFolder = tool === 'pipelinec' ? 'PipelineC' : tool === 'dot' ? 'graphviz' : tool;
+  while (true) {
+    const picked = await vscode.window.showOpenDialog({
+      defaultUri: vscode.Uri.file(defaultDir),
+      canSelectFiles: false,
+      canSelectFolders: true,
+      canSelectMany: false,
+      openLabel: label
+        ? `Install ${label} Here`
+        : 'Install Toolchain Here',
+      title: label
+        ? `Select installation folder for ${label} (installs into rtlstudio/${subFolder}/)`
+        : 'Select installation folder for RTL Studio toolchain (installs all tools under rtlstudio/)'
+    });
+    if (!picked || !picked[0]) return null;
+    const rootDir = toolPaths.resolveRtlStudioInstallRoot(picked[0].fsPath);
+    const perm = toolPaths.checkDirectoryWritable(rootDir);
+    if (perm.writable) return rootDir;
+    const choice = await vscode.window.showWarningMessage(
+      `RTL Studio does not have write permission to installation folder "${rootDir}" (checked "${perm.checkedDir}": ${perm.reason}). Please choose a writable folder.`,
+      'Choose Another Folder',
+      'Cancel'
+    );
+    if (choice !== 'Choose Another Folder') return null;
+  }
 }
 
 /**
@@ -323,11 +364,12 @@ async function promptInstallDirectory(tool) {
  *
  * `envKey` is the `RTL_STUDIO_<TOOL>_PATH=` marker line the scripts emit.
  */
-function spawnInstallerProcess({ cmd, args, cwd, logger, envKey, label, progress, token }) {
+function spawnInstallerProcess({ cmd, args, cwd, logger, envKey, label, progress, token, onDiscovered }) {
   return new Promise((resolve, reject) => {
     const child = spawn(cmd, args, { cwd });
     let stderrTail = '';
     let discoveredPath = null;
+    const discoveredMap = {};
 
     const handleLines = (chunk, isErr) => {
       const text = chunk.toString();
@@ -337,6 +379,13 @@ function spawnInstallerProcess({ cmd, args, cwd, logger, envKey, label, progress
         const line = rawLine.trim();
         if (!line) continue;
         if (logger) logger.raw(line);
+        const markerMatch = line.match(/^(RTL_STUDIO_[A-Z0-9_]+_PATH)=(.+)$/);
+        if (markerMatch) {
+          discoveredMap[markerMatch[1]] = markerMatch[2].trim();
+          if (typeof onDiscovered === 'function') {
+            onDiscovered(markerMatch[1], markerMatch[2].trim(), discoveredMap);
+          }
+        }
         if (envKey && line.startsWith(envKey)) {
           discoveredPath = line.slice(envKey.length).trim();
         } else if (progress && line.startsWith('[RTL Studio]')) {
@@ -546,6 +595,10 @@ async function runFullToolchainInstall(context, { logger, onConfigured } = {}) {
     const args = isWin
       ? ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', scriptPath, '-InstallDir', targetDir]
       : [scriptPath, targetDir];
+    if (step.script === 'install-deps') {
+      // Step 4 installs Verible with its own Reinstall/Skip check and progress bar.
+      args.push(isWin ? '-SkipVerible' : '--skip-verible');
+    }
     if (force) args.push(isWin ? '-Force' : '--force');
 
     const cmd = isWin ? 'powershell.exe' : 'bash';
@@ -601,10 +654,15 @@ async function runAutomatedInstaller(context, { logger, onConfigured, installDir
     return null;
   }
 
-  const targetDir = installDir || (await promptInstallDirectory());
+  let targetDir = installDir ? toolPaths.resolveRtlStudioInstallRoot(installDir) : (await promptInstallDirectory());
   if (!targetDir) {
-    if (logger) logger.warn('OSS CAD Suite installation cancelled before selecting directory.');
+    if (logger) logger.warn('Toolchain installation cancelled before selecting directory.');
     return null;
+  }
+  if (installDir) {
+    const verified = await ensureWritableInstallRoot(targetDir, '', logger);
+    if (!verified) return null;
+    targetDir = verified;
   }
 
   const cmd = isWin ? 'powershell.exe' : 'bash';
@@ -613,18 +671,30 @@ async function runAutomatedInstaller(context, { logger, onConfigured, installDir
     : [scriptPath, targetDir];
 
   if (logger) {
-    logger.info(`Installing OSS CAD Suite into ${targetDir}...`);
+    logger.info(`Installing RTL Studio toolchain (OSS CAD Suite + Verible) into ${targetDir}...`);
     logger.cmd(cmd, args, extRoot);
     logger.show(true);
   }
 
+  const discoveredExtra = {};
   try {
     const installedYosys = await runInstallerWithProgress(
-      `RTL Studio: Installing OSS CAD Suite to ${targetDir}…`,
-      { cmd, args, cwd: extRoot, logger, envKey: 'RTL_STUDIO_YOSYS_PATH=', label: 'OSS CAD Suite' }
+      `RTL Studio: Installing toolchain to ${targetDir}…`,
+      {
+        cmd,
+        args,
+        cwd: extRoot,
+        logger,
+        envKey: 'RTL_STUDIO_YOSYS_PATH=',
+        label: 'RTL Studio Toolchain',
+        onDiscovered: (k, v) => { discoveredExtra[k] = v; }
+      }
     );
 
     await saveDetectedToolchainPaths(installedYosys, { logger, overwrite: true });
+    if (discoveredExtra.RTL_STUDIO_VERIBLE_FORMAT_PATH) {
+      await updateVeriblePathSettings(discoveredExtra.RTL_STUDIO_VERIBLE_FORMAT_PATH, logger);
+    }
     if (logger) logger.info(`Configured toolchain from ${installedYosys}`);
     if (onConfigured) await onConfigured(installedYosys);
     vscode.window.showInformationMessage(`RTL Studio dependencies installed and configured: ${installedYosys}`);
@@ -687,9 +757,10 @@ async function promptToolchainSetupIfNeeded(context, { getYosysPath, logger, onC
     return { status: 'dismissed' };
   }
 
+  const defaultRoot = toolPaths.resolveRtlStudioInstallRoot(os.homedir());
   const message = detected
-    ? `RTL Studio toolchain is configured (${detected}). Reinstall dependencies (yosys, slang, dot, ghdl, verible) or point to a different location?`
-    : `RTL Studio requires OSS CAD Suite (yosys, slang, dot), GHDL, and Verible (SV formatting/style lint). Install dependencies now (default: ${os.homedir()}) or locate an existing installation?`;
+    ? `RTL Studio toolchain is configured (${detected}). Reinstall dependencies (yosys, slang, dot, ghdl, verible) into ${defaultRoot} or point to a different location?`
+    : `RTL Studio requires OSS CAD Suite (yosys, slang, dot), GHDL, and Verible (SV formatting/style lint). Install dependencies now (default: ${defaultRoot}) or locate an existing installation?`;
 
   const choice = await vscode.window.showInformationMessage(
     message,
@@ -722,6 +793,8 @@ async function promptToolchainSetupIfNeeded(context, { getYosysPath, logger, onC
 }
 
 module.exports = {
+  resolveRtlStudioInstallRoot: toolPaths.resolveRtlStudioInstallRoot,
+  checkDirectoryWritable: toolPaths.checkDirectoryWritable,
   getDefaultYosysPath,
   resolveEffectiveYosysPath,
   readToolchainSettings,

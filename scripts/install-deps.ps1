@@ -1,6 +1,7 @@
 param(
   [string]$InstallDir = "$env:USERPROFILE",
   [switch]$WithVaporView,
+  [switch]$SkipVerible,
   [switch]$Force
 )
 
@@ -15,6 +16,39 @@ try {
   try { $protocols = $protocols -bor [Net.SecurityProtocolType]::Tls13 } catch {}
   [Net.ServicePointManager]::SecurityProtocol = $protocols
 } catch {}
+
+# Normalize all tools under a common rtlstudio\ root folder (without double-nesting).
+$trimmedDir = $InstallDir.TrimEnd('\', '/')
+if (-not $trimmedDir) { $trimmedDir = $env:USERPROFILE }
+if ((Split-Path -Leaf $trimmedDir).ToLowerInvariant() -ne "rtlstudio") {
+  $InstallDir = Join-Path $trimmedDir "rtlstudio"
+} else {
+  $InstallDir = $trimmedDir
+}
+
+function Assert-DirWritable {
+  param([string]$Target)
+  $probeDir = $Target
+  while ($probeDir -and -not (Test-Path $probeDir)) {
+    $parent = Split-Path -Parent $probeDir
+    if (-not $parent -or $parent -eq $probeDir) { break }
+    $probeDir = $parent
+  }
+  if (-not $probeDir -or -not (Test-Path $probeDir -PathType Container)) {
+    [Console]::Error.WriteLine("[RTL Studio] WARNING: No write permission to installation folder '$Target' (checked '$probeDir'). Please choose a writable folder or fix directory permissions.")
+    exit 1
+  }
+  $probeFile = Join-Path $probeDir (".rtl_studio_write_probe_" + $PID)
+  try {
+    [IO.File]::WriteAllText($probeFile, "")
+    Remove-Item -Force $probeFile -ErrorAction SilentlyContinue
+  } catch {
+    [Console]::Error.WriteLine("[RTL Studio] WARNING: No write permission to installation folder '$Target' (cannot write to '$probeDir': $($_.Exception.Message)). Please choose a writable folder or fix directory permissions.")
+    exit 1
+  }
+}
+
+Assert-DirWritable -Target $InstallDir
 
 $SuiteDir = Join-Path $InstallDir "oss-cad-suite"
 $YosysBin = Join-Path $SuiteDir "bin\yosys.exe"
@@ -81,10 +115,24 @@ function Verify-Ghdl {
   }
 }
 
+function Install-VeribleIfEnabled {
+  if ($SkipVerible) { return }
+  $veribleScript = Join-Path $PSScriptRoot "install-verible.ps1"
+  if (-not (Test-Path $veribleScript)) {
+    Write-Warning "[RTL Studio] Verible installer script not found at $veribleScript."
+    return
+  }
+  Write-Host "[RTL Studio] Installing Verible (SystemVerilog formatter & style linter) into $(Join-Path $InstallDir 'verible')..."
+  $vParams = @{ InstallDir = $InstallDir }
+  if ($Force) { $vParams.Force = $true }
+  & $veribleScript @vParams
+}
+
 if (-not $Force -and (Test-Path $YosysBin) -and (Test-ToolRuns $YosysBin)) {
   Write-Host "[RTL Studio] OSS CAD Suite is already installed at $SuiteDir"
   & $YosysBin -V
   Verify-Ghdl
+  Install-VeribleIfEnabled
   Write-Host "RTL_STUDIO_YOSYS_PATH=$YosysBin"
   exit 0
 }
@@ -281,4 +329,5 @@ if (-not (Test-ToolRuns $YosysBin)) {
 }
 & $YosysBin -V
 Verify-Ghdl
+Install-VeribleIfEnabled
 Write-Host "RTL_STUDIO_YOSYS_PATH=$YosysBin"

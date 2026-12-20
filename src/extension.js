@@ -2936,9 +2936,14 @@ function activate(context) {
     const exeName = isWin && !fallbackName.endsWith('.exe') ? `${fallbackName}.exe` : fallbackName;
     const tc = getToolchain();
     const home = process.env.HOME || process.env.USERPROFILE || '';
+    const yosysDir = tc && tc.yosys && path.isAbsolute(tc.yosys) ? path.dirname(tc.yosys) : '';
+    const customRtlRoot = yosysDir ? path.dirname(path.dirname(yosysDir)) : '';
     const extraDirs = [
-      tc && tc.yosys && path.isAbsolute(tc.yosys) ? path.dirname(tc.yosys) : '',
+      yosysDir,
       tc && tc.slang && path.isAbsolute(tc.slang) ? path.dirname(tc.slang) : '',
+      customRtlRoot ? path.join(customRtlRoot, 'verible', 'bin') : '',
+      home ? path.join(home, 'rtlstudio', 'verible', 'bin') : '',
+      home ? path.join(home, 'rtlstudio', 'oss-cad-suite', 'bin') : '',
       home ? path.join(home, 'verible', 'bin') : '',
       home ? path.join(home, '.rtl-studio', 'verible', 'bin') : '',
       '/opt/homebrew/bin',
@@ -3169,7 +3174,7 @@ function activate(context) {
 
   // --- v0.10.0 Track 2: Built-In Read-Only MCP Server (127.0.0.1) ---
   const buildMcpRouter = () => new McpRouter({
-    serverVersion: '0.12.3',
+    serverVersion: '0.12.4',
     workspaceRoots: [primaryRoot, ...projectManager.getResolvedSourceFolders().map(sf => sf.absPath)].filter(Boolean),
     handlers: {
       rtl_list_projects: async () => ({

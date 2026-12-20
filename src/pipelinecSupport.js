@@ -736,6 +736,7 @@ function resolvePipelinecExecutable(configuredPath = '') {
 
   const home = os.homedir();
   const knownDirs = [
+    path.join(home, 'rtlstudio', 'PipelineC'),
     path.join(home, 'PipelineC'),
     path.join(home, '.rtl-studio', 'PipelineC'),
     path.join(home, 'Documents', 'git_repos', 'PipelineC'),

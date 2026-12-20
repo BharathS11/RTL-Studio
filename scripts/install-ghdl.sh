@@ -35,6 +35,34 @@ case "$INSTALL_DIR" in
   "~/"*) INSTALL_DIR="${HOME}/${INSTALL_DIR#~/}" ;;
 esac
 
+# Normalize all tools under a common rtlstudio/ root folder (without double-nesting)
+INSTALL_DIR="${INSTALL_DIR%/}"
+if [ -z "$INSTALL_DIR" ]; then INSTALL_DIR="/"; fi
+BASE_LOWER="$(basename "$INSTALL_DIR" | tr '[:upper:]' '[:lower:]')"
+if [ "$BASE_LOWER" != "rtlstudio" ]; then
+  INSTALL_DIR="${INSTALL_DIR}/rtlstudio"
+fi
+
+check_writable_dir() {
+  local target="$1"
+  local probe_dir="$target"
+  while [ ! -e "$probe_dir" ] && [ "$probe_dir" != "/" ] && [ "$probe_dir" != "." ]; do
+    probe_dir="$(dirname "$probe_dir")"
+  done
+  if [ ! -d "$probe_dir" ] || [ ! -w "$probe_dir" ]; then
+    echo "[RTL Studio] WARNING: No write permission to installation folder '${target}' (checked '${probe_dir}'). Please choose a writable folder or fix directory permissions." >&2
+    exit 1
+  fi
+  local probe_file="${probe_dir}/.rtl_studio_write_probe_$$"
+  if ! ( : > "$probe_file" ) 2>/dev/null; then
+    echo "[RTL Studio] WARNING: No write permission to installation folder '${target}' (cannot create files in '${probe_dir}'). Please choose a writable folder or fix directory permissions." >&2
+    exit 1
+  fi
+  rm -f "$probe_file" 2>/dev/null || true
+}
+
+check_writable_dir "$INSTALL_DIR"
+
 TARGET_DIR="${INSTALL_DIR}/ghdl"
 GHDL_BIN="${TARGET_DIR}/bin/ghdl"
 

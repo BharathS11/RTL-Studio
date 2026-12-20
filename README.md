@@ -63,30 +63,27 @@ RTL Studio relies on open-source HDL tools from the **YosysHQ OSS CAD Suite** fo
 > **Note:** The Yosys GHDL plugin (`ghdl.so`) is only shipped by the OSS CAD Suite for `linux-x64` and `darwin-arm64`. On Windows, `yosys -m ghdl` is unavailable, so VHDL schematics use RTLStudio's structural elaboration fallback. The **Verify Setup** check reports this as informational rather than an error.
 
 ### Automated Dependency Installation (OSS CAD Suite, GHDL, Graphviz, Verible & VaporView)
-On first launch, RTLStudio checks whether `yosys` is already installed (configured path, `~/oss-cad-suite/bin/yosys`, `PATH`, or standard locations). If not found, it prompts you to either:
-- **Install Dependencies** — asks you to pick an installation folder (defaulting to your home directory, e.g., `/home/<username>` on Linux or `/Users/<username>` on macOS), then runs the bundled installers **in order** — OSS CAD Suite (`scripts/install-deps.*`), GHDL (`scripts/install-ghdl.*`), Graphviz (`scripts/install-dot.*`), and Verible (`scripts/install-verible.*`) — and records each tool path automatically. Before each step, RTLStudio checks whether that tool is already installed; if it is, you are asked whether to **Reinstall** it or **Skip** it, so a working installation is never overwritten without your consent.
-- **Locate Existing...** — lets you select an existing `oss-cad-suite` folder or `yosys` binary on disk.
+On first launch, RTLStudio checks whether `yosys` is already installed (configured path, `~/rtlstudio/oss-cad-suite/bin/yosys`, `~/oss-cad-suite/bin/yosys`, `PATH`, or standard locations). If not found, it prompts you to either:
+- **Install Dependencies** — asks you to pick an installation folder (defaulting to your home directory, normalized to `<chosen>/rtlstudio/` without double-nesting) and **verifies write permissions** before installing (warning you to choose another folder if unwritable). It then runs the bundled installers **in order** — OSS CAD Suite (`scripts/install-deps.*`), GHDL (`scripts/install-ghdl.*`), Graphviz (`scripts/install-dot.*`), and Verible (`scripts/install-verible.*`) — into `<chosen>/rtlstudio/{oss-cad-suite,ghdl,graphviz,verible}` and records each tool path automatically. Before each step, RTLStudio checks whether that tool is already installed; if it is, you are asked whether to **Reinstall** it or **Skip** it, so a working installation is never overwritten without your consent.
+- **Locate Existing...** — lets you select an existing `rtlstudio` / `oss-cad-suite` folder or `yosys` binary on disk.
 
 The same orchestrated flow is available from the sidebar (**Install / Locate Toolchain**).
 
-You can also run the installer scripts directly from a terminal:
+You can also run the installer scripts directly from a terminal (each script automatically creates `<target>/rtlstudio/` and warns & exits if the destination is not writable):
 ```bash
-# macOS / Linux (installs to ~/oss-cad-suite by default)
+# macOS / Linux — installs OSS CAD Suite + Verible into ~/rtlstudio/ by default
 bash scripts/install-deps.sh --with-vaporview
 ```
 ```powershell
-# Windows (PowerShell, installs to %USERPROFILE%\oss-cad-suite by default)
+# Windows (PowerShell) — installs OSS CAD Suite + Verible into %USERPROFILE%\rtlstudio\ by default
 powershell -ExecutionPolicy Bypass -File scripts\install-deps.ps1 -WithVaporView
 ```
 
 ### Standalone GHDL, Graphviz & Verible Installers (Pinned Releases)
-The latest OSS CAD Suite does not bundle `ghdl`, `dot`, or `verible`, so they are installed
-separately from **pinned** releases. Each installer has a version constant at the
-top of the script; override it to test a candidate release before it becomes the
-default all users download:
+`install-deps` installs OSS CAD Suite and Verible together (`--skip-verible` / `-SkipVerible` to skip Verible). GHDL, Graphviz, and Verible can also be installed individually from **pinned** releases into `<target>/rtlstudio/`. Each installer has a version constant at the top of the script; override it to test a candidate release:
 
 ```bash
-# macOS / Linux — installs to ~/ghdl, ~/graphviz, and ~/verible by default
+# macOS / Linux — installs into ~/rtlstudio/{ghdl,graphviz,verible} by default
 bash scripts/install-ghdl.sh                    # pinned GHDL 6.1.0
 bash scripts/install-ghdl.sh --ghdl-version 6.1.0
 bash scripts/install-dot.sh                     # pinned Graphviz 16.1.2
@@ -95,7 +92,7 @@ bash scripts/install-verible.sh                 # pinned Verible v0.0-4318-g1804
 bash scripts/install-verible.sh --verible-version v0.0-4318-g18044dc8
 ```
 ```powershell
-# Windows — installs to %USERPROFILE%\ghdl, %USERPROFILE%\graphviz, and %USERPROFILE%\verible
+# Windows — installs into %USERPROFILE%\rtlstudio\{ghdl,graphviz,verible}
 powershell -ExecutionPolicy Bypass -File scripts\install-ghdl.ps1
 powershell -ExecutionPolicy Bypass -File scripts\install-ghdl.ps1 -GhdlVersion 6.1.0
 powershell -ExecutionPolicy Bypass -File scripts\install-dot.ps1
@@ -132,7 +129,7 @@ Configure RTLStudio via **Settings (`Cmd+,`) → Extensions → RTLStudio**:
 
 | Setting | Default | Description |
 | :--- | :--- | :--- |
-| `rtlStudio.yosysPath` | `~/oss-cad-suite/bin/yosys` | Path to the `yosys` binary (Global Setting). A leading `~` is expanded. |
+| `rtlStudio.yosysPath` | `~/rtlstudio/oss-cad-suite/bin/yosys` | Path to the `yosys` binary (Global Setting). A leading `~` is expanded. |
 | `rtlStudio.slangPath` | `""` | Path to `slang` (Global Setting). Leave empty to auto-detect next to `yosys`, in a standard install location, or on `PATH`. |
 | `rtlStudio.ghdlPath` | `""` | Path to `ghdl` (Global Setting). Leave empty to auto-detect next to `yosys`, in a standard install location, or on `PATH`. |
 | `rtlStudio.dotPath` | `""` | Path to Graphviz `dot` (Global Setting). Leave empty to auto-detect next to `yosys`, in a standard install location, or on `PATH`. |
