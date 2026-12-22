@@ -17,6 +17,8 @@
     </div>
     <div id="controls">
       <input id="searchBox" type="text" placeholder="Search blocks, nets, ports..." />
+      <button id="btnArch" title="Show only submodules and how they connect">Architecture</button>
+      <button id="btnLogic" class="hidden">Show logic</button>
       <button id="btnClkRst" title="Toggle clock/reset nets">Hide clk/rst</button>
       <button id="btnFit" title="Fit diagram to view">Fit</button>
       <button id="btnZoomIn" title="Zoom in">+</button>
@@ -25,6 +27,7 @@
       <button id="btnExport" title="Save SVG">Export SVG</button>
     </div>
   </div>
+  <div id="blackboxBar" class="hidden"></div>
   <div id="canvasWrap">
     <div id="loadingOverlay" class="hidden">Elaborating RTL with Yosys read_slang…</div>
     <svg id="schematicSvg" xmlns="http://www.w3.org/2000/svg">
@@ -36,6 +39,7 @@
     <button id="btnGoToDef" class="hidden">Open Submodule Definition</button>
   </div>
   <script src="harness.js"></script>
+  <script src="../../media/archRouter.js"></script>
   <script src="../../media/webview.js"></script>
 </body>
 </html>

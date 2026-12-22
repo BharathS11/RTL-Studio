@@ -7,6 +7,8 @@ const path = require('path');
 const { elaborateTestbenchWithSlang } = require('./slangTbRunner');
 const { elaborateVhdlTestbench } = require('./vhdlTbRunner');
 const { generateVhdlBlackboxStubs, collectMixedVhdlFiles } = require('./vhdlStubGen');
+const { resolveDesignClosure, generateMissingModuleStubs } = require('./blackboxStubs');
+const { buildArchitectureViews } = require('./architectureGraph');
 const toolPaths = require('./toolPaths');
 const { HdlSourceIndex } = require('./hdlSourceIndex');
 const { ghdlStdFlag, slangStdValue, hasSystemVerilogFiles } = require('./languageStandards');
@@ -230,8 +232,8 @@ function measureBlock(b) {
   const PIN_STEP = 16;
   const HEADER_H = 34;
   const BOTTOM_PAD = 10;
-  const maxInLen = b.inputs.reduce((m, p) => Math.max(m, p.name.length + (p.width > 1 ? 5 : 0)), 0);
-  const maxOutLen = b.outputs.reduce((m, p) => Math.max(m, p.name.length + (p.width > 1 ? 5 : 0)), 0);
+  const maxInLen = b.inputs.reduce((m, p) => Math.max(m, (p.label || p.name).length + (p.width > 1 ? 5 : 0)), 0);
+  const maxOutLen = b.outputs.reduce((m, p) => Math.max(m, (p.label || p.name).length + (p.width > 1 ? 5 : 0)), 0);
   const titleLen = Math.max(b.displayName.length, b.type.length + 2);
   const w = Math.max(
     b.isSubmodule ? 200 : 115,
@@ -398,7 +400,7 @@ function yosysQuote(s) {
 }
 
 function isClockOrResetNet(name) {
-  return /(^|[._])(clk|clock|rst|reset|arst|srst)([._0-9a-z]*)$/i.test(name || '');
+  return /(^|[._])([ahps]?clk|clock|[ahps]?rst|[ahps]?reset)([._0-9a-z]*)$/i.test(name || '');
 }
 
 /**
@@ -410,7 +412,25 @@ function buildSuiteEnv(yosysPath) {
   return toolPaths.buildToolEnv({ binDir: toolPaths.binDirOf(yosysPath) });
 }
 
+/** Shrink horizontal bands without any node to `keep` pixels; returns the height removed. */
+function closeEmptyRows(rects, keep = 70) {
+  let bottom = null;
+  let shift = 0;
+  for (const r of [...rects].sort((a, b) => a.y - b.y)) {
+    if (bottom !== null && r.y - bottom > keep) shift += r.y - bottom - keep;
+    bottom = Math.max(bottom === null ? -Infinity : bottom, r.y + r.h);
+    r.y -= shift;
+  }
+  return shift;
+}
+
+// Graphviz needs minutes or more on flat modules with thousands of gates. Without a
+// layout the viewer places the blocks on a plain grid.
+const MAX_DOT_NODES = 3000;
+const DOT_TIMEOUT_MS = 20000;
+
 function computeDotLandscapeLayout(graph, yosysPath, dotPath) {
+  if (graph.blocks.length > MAX_DOT_NODES) return Promise.resolve(null);
   return new Promise((resolve) => {
     const dotBin = toolPaths.resolveToolPath('dot', dotPath || '', yosysPath);
 
@@ -430,8 +450,9 @@ function computeDotLandscapeLayout(graph, yosysPath, dotPath) {
     const lines = [
       'digraph RTL {',
       '  rankdir=LR;',
-      '  ranksep=1.5;',
-      '  nodesep=0.35;',
+      '  splines=false;', // only the positions are used
+      `  ranksep=${graph.isArchitecture ? 2.6 : 1.5};`,
+      `  nodesep=${graph.isArchitecture ? 0.7 : 0.35};`,
       '  newrank=true;',
       '  node [shape=box, fixedsize=true, margin=0];'
     ];
@@ -461,6 +482,12 @@ function computeDotLandscapeLayout(graph, yosysPath, dotPath) {
 
     // Add deduplicated directed edges weighted by dataflow bus width
     const edgeWeights = new Map();
+    // In an overview the data path alone decides the order; a clock only places blocks
+    // that have no data input (clock buffers, PLLs).
+    const hasDataInput = new Set();
+    if (graph.isArchitecture) {
+      for (const n of graph.nets) if (!n.isClkRst) n.sinks.forEach(s => hasDataInput.add(s.nodeId));
+    }
     for (const n of graph.nets) {
       if (!n.driver) continue;
       const srcKey = idToDotKey.get(n.driver.nodeId);
@@ -471,12 +498,14 @@ function computeDotLandscapeLayout(graph, yosysPath, dotPath) {
         const dstKey = idToDotKey.get(s.nodeId);
         if (!dstKey || dstKey === srcKey) continue;
         const ek = `${srcKey}->${dstKey}`;
-        const w = isGlobalFanout ? 0 : (n.width >= 8 ? 4 : 2);
+        const isSideClock = graph.isArchitecture && n.isClkRst && hasDataInput.has(s.nodeId);
+        const w = isGlobalFanout || isSideClock ? 0 : (n.width >= 8 ? 4 : 2);
         edgeWeights.set(ek, Math.max(edgeWeights.get(ek) || 0, w));
       }
     }
 
     for (const [ek, w] of edgeWeights.entries()) {
+      if (w === 0 && graph.isArchitecture) continue; // the viewer routes these itself
       if (w === 0) {
         lines.push(`  ${ek} [constraint=false];`);
       } else {
@@ -490,7 +519,7 @@ function computeDotLandscapeLayout(graph, yosysPath, dotPath) {
     const child = execFile(
       dotBin,
       ['-Tjson0'],
-      { maxBuffer: 64 * 1024 * 1024, env: buildSuiteEnv(yosysPath) },
+      { maxBuffer: 64 * 1024 * 1024, env: buildSuiteEnv(yosysPath), timeout: DOT_TIMEOUT_MS },
       (err, stdout) => {
         if (err || !stdout) return resolve(null);
         try {
@@ -512,9 +541,10 @@ function computeDotLandscapeLayout(graph, yosysPath, dotPath) {
             positions[id] = { x: svgX, y: svgY, w: sz.w, h: sz.h };
           }
 
+          const removed = graph.isArchitecture ? closeEmptyRows(Object.values(positions)) : 0;
           resolve({
             width: bbW + pad * 2,
-            height: bbH + pad * 2,
+            height: bbH + pad * 2 - removed,
             positions
           });
         } catch (_) {
@@ -523,6 +553,7 @@ function computeDotLandscapeLayout(graph, yosysPath, dotPath) {
       }
     );
 
+    child.stdin.on('error', () => {}); // killed at the time limit while still reading
     child.stdin.write(dotInput);
     child.stdin.end();
   });
@@ -681,7 +712,7 @@ function computeFallbackStats(graph, sourceLabel = 'structural') {
  * Elaborate `topModule` using Yosys `read_slang` (SV/Verilog) or `yosys -m ghdl` (VHDL)
  * and build a clean graph model with blocks, ports, nets, landscape layout, stats, and source metadata.
  */
-function elaborateModule({ yosysPath, targetFile, topModule, logger, toolchain, languageStandards, toolArgs, extraVhdlFiles = [] }) {
+function elaborateModule({ yosysPath, targetFile, topModule, logger, toolchain, languageStandards, toolArgs, extraVhdlFiles = [], searchFiles = [] }) {
   const tc = toolchain && typeof toolchain === 'object' ? toolchain : {};
   const yosysExtra = getCompileArgs('yosys', toolArgs);
   const ghdlExtraStr = formatYosysScriptArgs(getCompileArgs('ghdl', toolArgs));
@@ -689,8 +720,14 @@ function elaborateModule({ yosysPath, targetFile, topModule, logger, toolchain, 
   return new Promise((resolve, reject) => {
     const t0 = Date.now();
     const vhdlMode = isVhdlFile(targetFile);
-    const { files, projectRoot } = collectProjectFiles(targetFile);
+    const { files: localFiles, projectRoot } = collectProjectFiles(targetFile);
     const modName = topModule || extractModuleName(targetFile);
+    const closure = vhdlMode ? null : resolveDesignClosure({ targetFile, topModule: modName, files: localFiles, searchFiles });
+    const files = closure ? [...closure.extraFiles, ...localFiles] : localFiles;
+    const includeArgs = closure ? closure.includeDirs.map(d => ` -I ${yosysQuote(d)}`).join('') : '';
+    if (closure && closure.extraFiles.length > 0 && logger) {
+      logger.info(`Found ${closure.extraFiles.length} more source file(s) for ${modName} elsewhere in the project`);
+    }
     const randTag = `${process.pid}_${Date.now()}_${Math.random().toString(36).slice(2)}`;
     const tmpJson = path.join(os.tmpdir(), `rtl_schem_${randTag}.json`);
     const tmpStatJson = path.join(os.tmpdir(), `rtl_stat_${randTag}.json`);
@@ -701,8 +738,6 @@ function elaborateModule({ yosysPath, targetFile, topModule, logger, toolchain, 
     if (vhdlStubs.stubbedModules.length > 0 && logger) {
       logger.info(`Generated VHDL blackbox stubs for ${vhdlStubs.stubbedModules.join(', ')}`);
     }
-    const effectiveFiles = vhdlStubs.stubFile ? [...files, vhdlStubs.stubFile] : files;
-    const fileArgs = effectiveFiles.map(yosysQuote).join(' ');
     const execOpts = {
       cwd: projectRoot,
       maxBuffer: 64 * 1024 * 1024,
@@ -713,7 +748,68 @@ function elaborateModule({ yosysPath, targetFile, topModule, logger, toolchain, 
       execFile(yosysPath, args, opts, (err, stdout, stderr) => res({ err, stdout, stderr }));
     });
 
+    // Each attempt compiles its own file set, so each needs its own black-box stubs.
+    const attempts = [];
+    const prepareAttempt = async (sourceFiles) => {
+      const withVhdl = vhdlStubs.stubFile ? [...sourceFiles, vhdlStubs.stubFile] : sourceFiles;
+      const missing = vhdlMode
+        ? { stubFile: null, blackboxes: new Map(), cellWidths: new Map(), cleanup: () => {} }
+        : await generateMissingModuleStubs({
+          targetFile,
+          topModule: modName,
+          files: withVhdl,
+          closure,
+          knownModules: new Set(vhdlStubs.stubbedModules),
+          yosysPath,
+          slangPath: tc.slang,
+          projectRoot,
+          languageStandards,
+          toolArgs,
+          logger
+        });
+      const attempt = {
+        // Without the VHDL stub: the slang fallback adds that one itself.
+        files: missing.stubFile ? [missing.stubFile, ...sourceFiles] : sourceFiles,
+        effectiveFiles: missing.stubFile ? [missing.stubFile, ...withVhdl] : withVhdl,
+        missing
+      };
+      attempts.push(attempt);
+      return attempt;
+    };
+
+    /** Lay out and annotate a finished graph, including its architecture overview. */
+    const finishGraph = async (graph, blackboxes) => {
+      markBlackboxes(graph, blackboxes);
+      graph.layout = await computeDotLandscapeLayout(graph, yosysPath, tc.dot);
+      const views = buildArchitectureViews(graph);
+      await Promise.all(Object.entries(views).map(async ([key, view]) => {
+        if (!view) return;
+        view.layout = await computeDotLandscapeLayout(view, yosysPath, tc.dot);
+        graph[key] = view;
+      }));
+    };
+
+    // The schematic shows one level, so submodules are imported as closed boxes. Going
+    // through their contents can take minutes and gigabytes on a large design.
+    const topDef = closure && closure.definitions.get(modName);
+    const childDefs = new Map();
+    for (const { type } of (topDef && topDef.unit.instances) || []) {
+      const def = closure.definitions.get(type);
+      if (def && def.unit.kind === 'module' && type !== modName) childDefs.set(type, def);
+    }
+    let shallow = childDefs.size > 0;
+
     const runFrontEnd = async (candidateFiles) => {
+      const res = await runFrontEndOnce(candidateFiles);
+      if (res.err && shallow && /error:.*interface port on blackbox/i.test(`${res.stderr || ''}${res.stdout || ''}`)) {
+        if (logger) logger.info(`${modName} has submodules that cannot be imported as closed boxes; elaborating the full hierarchy…`);
+        shallow = false;
+        return runFrontEndOnce(candidateFiles);
+      }
+      return res;
+    };
+
+    const runFrontEndOnce = async (candidateFiles) => {
       const fArgs = candidateFiles.map(yosysQuote).join(' ');
       if (vhdlMode) {
         const vhdlStd = ghdlStdFlag(languageStandards);
@@ -732,10 +828,14 @@ function elaborateModule({ yosysPath, targetFile, topModule, logger, toolchain, 
 
       const slangStd = slangStdValue(candidateFiles, languageStandards);
       const slangExtraPart = slangExtraStr ? ` ${slangExtraStr}` : '';
+      const boxArgs = shallow ? [...childDefs.keys()].map(n => ` --blackboxed-module ${n}`).join('') : '';
+      // Cleanup would otherwise delete submodules whose outputs are unused.
+      const keepChildren = [...childDefs.keys()].map(n => `setattr -set keep 1 t:${n} t:${n}$*`);
       const slangScript = [
-        `read_slang --std ${slangStd} --keep-hierarchy --allow-toplevel-iface-ports --ignore-timing --ignore-initial --ignore-assertions${slangExtraPart} --top ${yosysQuote(modName)} ${fArgs}`,
+        `read_slang --std ${slangStd} --keep-hierarchy --allow-toplevel-iface-ports --ignore-timing --ignore-initial --ignore-assertions${includeArgs}${boxArgs}${slangExtraPart} --top ${yosysQuote(modName)} ${fArgs}`,
         `hierarchy -top ${yosysQuote(modName)}`,
         `proc`,
+        ...keepChildren,
         `opt_clean`,
         `tee -q -o ${yosysQuote(tmpStatJson)} stat -json`,
         `blackbox ${yosysQuote(modName)} %n`,
@@ -773,7 +873,8 @@ function elaborateModule({ yosysPath, targetFile, topModule, logger, toolchain, 
 
     (async () => {
       try {
-        let result = await runFrontEnd(effectiveFiles);
+        let attempt = await prepareAttempt(files);
+        let result = await runFrontEnd(attempt.effectiveFiles);
 
         // If full-project elaboration failed (e.g. an unrelated sibling file in the same
         // directory has a syntax error), retry with just the target file (+ packages/stubs).
@@ -783,18 +884,32 @@ function elaborateModule({ yosysPath, targetFile, topModule, logger, toolchain, 
             const b = path.basename(f).toLowerCase();
             return path.resolve(f) !== absTarget && (b.includes('_pkg') || b.includes('pkg_') || b.endsWith('_if.sv'));
           });
-          const isolatedSets = [];
-          if (pkgAndIf.length > 0) {
-            isolatedSets.push([...pkgAndIf, absTarget, ...(vhdlStubs.stubFile ? [vhdlStubs.stubFile] : [])]);
+          // Leave out just the files the compiler rejected; their modules become black boxes.
+          let healthy = files;
+          for (let pass = 0; pass < 3 && result.err; pass++) {
+            const rejected = filesWithErrors(`${result.stderr || ''}\n${result.stdout || ''}`, projectRoot);
+            rejected.delete(absTarget);
+            const remaining = healthy.filter(f => !rejected.has(path.resolve(f)));
+            if (remaining.length === healthy.length) break;
+            if (logger) logger.info(`Retrying ${modName} without ${healthy.length - remaining.length} file(s) that failed to compile…`);
+            healthy = remaining;
+            attempt = await prepareAttempt(healthy);
+            result = await runFrontEnd(attempt.effectiveFiles);
           }
-          isolatedSets.push([absTarget, ...(vhdlStubs.stubFile ? [vhdlStubs.stubFile] : [])]);
-          for (const iso of isolatedSets) {
-            if (logger) logger.info(`Retrying ${modName} with isolated target file (ignoring unrelated sibling errors)…`);
+
+          const isolatedSets = [];
+          if (closure && closure.closureFiles.length < files.length) isolatedSets.push(closure.closureFiles);
+          if (pkgAndIf.length > 0) isolatedSets.push([...pkgAndIf, absTarget]);
+          isolatedSets.push([absTarget]);
+          for (const iso of result.err ? isolatedSets : []) {
+            if (logger) logger.info(`Retrying ${modName} with ${iso.length} file(s) (ignoring unrelated sibling errors)…`);
             try { fs.unlinkSync(tmpJson); } catch (_) {}
             try { fs.unlinkSync(tmpStatJson); } catch (_) {}
-            const retryRes = await runFrontEnd(iso);
+            const retry = await prepareAttempt(iso);
+            const retryRes = await runFrontEnd(retry.effectiveFiles);
             if (!retryRes.err) {
               result = retryRes;
+              attempt = retry;
               break;
             }
           }
@@ -813,7 +928,7 @@ function elaborateModule({ yosysPath, targetFile, topModule, logger, toolchain, 
                 files,
                 projectRoot
               });
-              tbGraph.layout = await computeDotLandscapeLayout(tbGraph, yosysPath, tc.dot);
+              await finishGraph(tbGraph, attempt.missing.blackboxes);
               tbGraph.stats = computeFallbackStats(tbGraph, 'vhdl-structural');
               if (logger) logger.info(`Elaborated VHDL testbench ${modName} in ${Date.now() - t0}ms (${tbGraph.blocks.length} blocks, ${tbGraph.nets.length} nets)`);
               return resolve(tbGraph);
@@ -828,12 +943,12 @@ function elaborateModule({ yosysPath, targetFile, topModule, logger, toolchain, 
           // Automatic fallback to standalone slang AST for non-synthesizable SV/Verilog testbenches
           try {
             const slangPath = toolPaths.resolveToolPath('slang', tc.slang, yosysPath);
-            if (logger) logger.cmd(slangPath, ['--ast-json', '-', '--top', modName, ...getCompileArgs('slang', toolArgs), ...effectiveFiles], projectRoot);
+            if (logger) logger.cmd(slangPath, ['--ast-json', '-', '--top', modName, ...getCompileArgs('slang', toolArgs), ...attempt.effectiveFiles], projectRoot);
             let tbGraph = await elaborateTestbenchWithSlang({
               yosysPath,
               targetFile,
               topModule: modName,
-              files,
+              files: attempt.files,
               projectRoot,
               slangPath: tc.slang,
               languageStandards,
@@ -859,7 +974,7 @@ function elaborateModule({ yosysPath, targetFile, topModule, logger, toolchain, 
             if (tbGraph.topPorts.length === 0 && tbGraph.blocks.length === 0 && tbGraph.nets.length === 0) {
               throw new Error('Slang AST produced an empty graph (check for syntax errors in the source file).');
             }
-            tbGraph.layout = await computeDotLandscapeLayout(tbGraph, yosysPath, tc.dot);
+            await finishGraph(tbGraph, attempt.missing.blackboxes);
             tbGraph.stats = computeFallbackStats(tbGraph, 'slang-ast');
             if (logger) logger.info(`Elaborated testbench ${modName} in ${Date.now() - t0}ms (${tbGraph.blocks.length} blocks, ${tbGraph.nets.length} nets)`);
             return resolve(tbGraph);
@@ -890,7 +1005,7 @@ function elaborateModule({ yosysPath, targetFile, topModule, logger, toolchain, 
         }
 
         try {
-          const graph = buildGraphModel(rawJson, modName, projectRoot, files, vhdlMode, vhdlStubs.stubOriginMap);
+          const graph = buildGraphModel(rawJson, modName, projectRoot, files, vhdlMode, vhdlStubs.stubOriginMap, attempt.missing);
           const isEmptyGraph = graph.topPorts.length === 0 && graph.blocks.length === 0 && graph.nets.length === 0;
           if (isEmptyGraph) {
             if (vhdlMode) {
@@ -901,19 +1016,19 @@ function elaborateModule({ yosysPath, targetFile, topModule, logger, toolchain, 
                 files,
                 projectRoot
               });
-              tbGraph.layout = await computeDotLandscapeLayout(tbGraph, yosysPath, tc.dot);
+              await finishGraph(tbGraph, attempt.missing.blackboxes);
               tbGraph.stats = computeFallbackStats(tbGraph, 'vhdl-structural');
               if (logger) logger.info(`Elaborated VHDL testbench ${modName} in ${Date.now() - t0}ms (${tbGraph.blocks.length} blocks, ${tbGraph.nets.length} nets)`);
               return resolve(tbGraph);
             } else {
               if (logger) logger.info(`Yosys produced an empty graph for portless module/testbench ${modName}; falling back to slang AST testbench schematic…`);
               const slangPath = toolPaths.resolveToolPath('slang', tc.slang, yosysPath);
-              if (logger) logger.cmd(slangPath, ['--ast-json', '-', '--top', modName, ...getCompileArgs('slang', toolArgs), ...effectiveFiles], projectRoot);
+              if (logger) logger.cmd(slangPath, ['--ast-json', '-', '--top', modName, ...getCompileArgs('slang', toolArgs), ...attempt.effectiveFiles], projectRoot);
               const tbGraph = await elaborateTestbenchWithSlang({
                 yosysPath,
                 targetFile,
                 topModule: modName,
-                files,
+                files: attempt.files,
                 projectRoot,
                 slangPath: tc.slang,
                 languageStandards,
@@ -921,16 +1036,22 @@ function elaborateModule({ yosysPath, targetFile, topModule, logger, toolchain, 
                 stubFile: vhdlStubs.stubFile,
                 stubOriginMap: vhdlStubs.stubOriginMap
               });
-              tbGraph.layout = await computeDotLandscapeLayout(tbGraph, yosysPath, tc.dot);
+              await finishGraph(tbGraph, attempt.missing.blackboxes);
               tbGraph.stats = computeFallbackStats(tbGraph, 'slang-ast');
               if (logger) logger.info(`Elaborated testbench ${modName} in ${Date.now() - t0}ms (${tbGraph.blocks.length} blocks, ${tbGraph.nets.length} nets)`);
               return resolve(tbGraph);
             }
           }
-          graph.layout = await computeDotLandscapeLayout(graph, yosysPath, tc.dot);
+          for (const b of graph.blocks) {
+            const def = b.isSubmodule && !b.defSrc && childDefs.get(b.type);
+            if (def) b.defSrc = { file: def.file, startLine: def.unit.line, startCol: 1, endLine: def.unit.line, endCol: 1 };
+          }
+          await finishGraph(graph, attempt.missing.blackboxes);
           const sourceLabel = vhdlMode ? 'yosys+ghdl' : 'yosys';
           graph.stats = parseYosysStatJson(rawStatJson, graph.moduleName, sourceLabel, 'rtl')
             || computeFallbackStats(graph, sourceLabel);
+          // Closed boxes were not counted, so a hierarchy total would be wrong.
+          if (shallow) graph.stats.hierarchy = null;
           if (logger) logger.info(`Elaborated RTL ${graph.moduleName} in ${Date.now() - t0}ms (${graph.blocks.length} blocks, ${graph.nets.length} nets)`);
           resolve(graph);
         } catch (buildErr) {
@@ -939,6 +1060,7 @@ function elaborateModule({ yosysPath, targetFile, topModule, logger, toolchain, 
         }
       } finally {
         vhdlStubs.cleanup();
+        for (const a of attempts) a.missing.cleanup();
       }
     })();
   });
@@ -949,15 +1071,19 @@ function elaborateModule({ yosysPath, targetFile, topModule, logger, toolchain, 
  * (with `-m ghdl` for VHDL) to estimate bit-level / 2-input gate counts without
  * bloating the interactive RTL schematic.
  */
-function estimateGateStats({ yosysPath, targetFile, topModule, logger, languageStandards, toolArgs, extraVhdlFiles = [] }) {
+function estimateGateStats({ yosysPath, targetFile, topModule, logger, languageStandards, toolArgs, extraVhdlFiles = [], searchFiles = [], slangPath = '' }) {
   const yosysExtra = getCompileArgs('yosys', toolArgs);
   const ghdlExtraStr = formatYosysScriptArgs(getCompileArgs('ghdl', toolArgs));
   const slangExtraStr = formatYosysScriptArgs(getCompileArgs('slang', toolArgs));
   return new Promise((resolve, reject) => {
     const t0 = Date.now();
     const vhdlMode = isVhdlFile(targetFile);
-    const { files, projectRoot } = collectProjectFiles(targetFile);
+    const { files: localFiles, projectRoot } = collectProjectFiles(targetFile);
     const modName = topModule || extractModuleName(targetFile);
+    const closure = vhdlMode ? null : resolveDesignClosure({ targetFile, topModule: modName, files: localFiles, searchFiles });
+    const files = closure ? [...closure.extraFiles, ...localFiles] : localFiles;
+    const includeArgs = closure ? closure.includeDirs.map(d => ` -I ${yosysQuote(d)}`).join('') : '';
+    let missing = null;
     const tmpStatJson = path.join(
       os.tmpdir(),
       `rtl_gatestat_${process.pid}_${Date.now()}_${Math.random().toString(36).slice(2)}.json`
@@ -966,7 +1092,7 @@ function estimateGateStats({ yosysPath, targetFile, topModule, logger, languageS
       ? { stubFile: null, stubbedModules: [], stubOriginMap: new Map(), vhdlFiles: [], cleanup: () => {} }
       : generateVhdlBlackboxStubs({ targetFile, svFiles: files, extraVhdlFiles });
     const effectiveFiles = vhdlStubs.stubFile ? [...files, vhdlStubs.stubFile] : files;
-    const fileArgs = effectiveFiles.map(yosysQuote).join(' ');
+    let fileArgs = effectiveFiles.map(yosysQuote).join(' ');
     const execOpts = {
       cwd: projectRoot,
       maxBuffer: 64 * 1024 * 1024,
@@ -1005,7 +1131,7 @@ function estimateGateStats({ yosysPath, targetFile, topModule, logger, languageS
         const slangStd = slangStdValue(files, languageStandards);
         const slangExtraPart = slangExtraStr ? ` ${slangExtraStr}` : '';
         const slangScript = [
-          `read_slang --std ${slangStd} --keep-hierarchy --allow-toplevel-iface-ports --ignore-timing --ignore-initial --ignore-assertions${slangExtraPart} --top ${yosysQuote(modName)} ${fileArgs}`,
+          `read_slang --std ${slangStd} --keep-hierarchy --allow-toplevel-iface-ports --ignore-timing --ignore-initial --ignore-assertions${includeArgs}${slangExtraPart} --top ${yosysQuote(modName)} ${fileArgs}`,
           `hierarchy -top ${yosysQuote(modName)}`,
           ...passes
         ].join('; ');
@@ -1027,6 +1153,22 @@ function estimateGateStats({ yosysPath, targetFile, topModule, logger, languageS
       };
 
       try {
+        if (!vhdlMode) {
+          missing = await generateMissingModuleStubs({
+            targetFile,
+            topModule: modName,
+            files: effectiveFiles,
+            closure,
+            knownModules: new Set(vhdlStubs.stubbedModules),
+            yosysPath,
+            slangPath,
+            projectRoot,
+            languageStandards,
+            toolArgs,
+            logger
+          });
+          if (missing.stubFile) fileArgs = `${yosysQuote(missing.stubFile)} ${fileArgs}`;
+        }
         let res = await executeFrontEnd(true);
         if (res.err) {
           try { fs.unlinkSync(tmpStatJson); } catch (_) {}
@@ -1048,12 +1190,36 @@ function estimateGateStats({ yosysPath, targetFile, topModule, logger, languageS
       } finally {
         try { fs.unlinkSync(tmpStatJson); } catch (_) {}
         vhdlStubs.cleanup();
+        if (missing) missing.cleanup();
       }
     })();
   });
 }
 
-function buildGraphModel(yosysJson, topName, projectRoot, projectFiles, vhdlMode = false, stubOriginMap = null) {
+/** Source files named in compiler errors (`path:line[:col]: ERROR: ...`). */
+function filesWithErrors(output, baseDir) {
+  const out = new Set();
+  for (const m of String(output).matchAll(/^(.+?):\d+(?::\d+)?:\s*(?:fatal\s+)?error\b/gim)) {
+    out.add(path.resolve(baseDir, m[1].trim()));
+  }
+  return out;
+}
+
+/**
+ * Flag blocks whose implementation is not part of the elaborated design. The generated
+ * stub file is temporary, so it must never be offered as the definition.
+ */
+function markBlackboxes(graph, blackboxes) {
+  for (const b of graph.blocks) {
+    const info = b.isSubmodule && blackboxes.get(b.type);
+    if (!info) continue;
+    b.isBlackbox = true;
+    b.blackboxReason = info.reason;
+    b.defSrc = info.defSrc;
+  }
+}
+
+function buildGraphModel(yosysJson, topName, projectRoot, projectFiles, vhdlMode = false, stubOriginMap = null, missing = null) {
   const modules = yosysJson.modules || {};
   const modKeys = Object.keys(modules);
   let actualTopName = topName;
@@ -1234,7 +1400,10 @@ function buildGraphModel(yosysJson, topName, projectRoot, projectFiles, vhdlMode
     const inputs = [];
     const outputs = [];
 
-    for (const [pName, bits] of Object.entries(conns)) {
+    // A stub pin is as wide as its widest instance needs; show what this one connects.
+    const pinWidths = missing && missing.cellWidths.get(cName);
+    for (const [pName, allBits] of Object.entries(conns)) {
+      const bits = allBits.slice(0, (pinWidths && pinWidths.get(pName)) || allBits.length);
       const dir = portDirs[pName] || (pName === 'Y' || pName === 'Q' ? 'output' : 'input');
       const portObj = { name: pName, direction: dir, width: bits.length, bits };
       if (dir === 'output') {
@@ -1272,7 +1441,9 @@ function buildGraphModel(yosysJson, topName, projectRoot, projectFiles, vhdlMode
       src,
       defSrc,
       inputs,
-      outputs
+      outputs,
+      // Write and read ports of one array are separate cells without a wire between them.
+      ...(/^\$mem(rd|wr|init)/.test(rawType) && cVal.parameters && cVal.parameters.MEMID ? { memId: cVal.parameters.MEMID } : {})
     });
   }
 
@@ -1423,5 +1594,7 @@ module.exports = {
   vhdlEntityNameFromModule,
   findInstantiatedDut,
   elaborateModule,
+  filesWithErrors,
+  resolveDesignClosure,
   estimateGateStats
 };

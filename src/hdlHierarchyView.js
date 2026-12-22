@@ -70,6 +70,16 @@ class HierarchyNode extends vscode.TreeItem {
   }
 }
 
+/** An instantiated module that has no source in the project. */
+function missingModuleNode(inst) {
+  const node = new HierarchyNode(inst.instName, inst.childType, inst.parentFile, inst.line, false, false);
+  node.description = `: ${inst.childType} (no source)`;
+  node.tooltip = `${inst.instName} (${inst.childType}) — black box: no source in the project's RTL Source Folders or Libraries`;
+  node.iconPath = new vscode.ThemeIcon('stop-circle', new vscode.ThemeColor('disabledForeground'));
+  node.contextValue = 'missingUnit';
+  return node;
+}
+
 class HdlHierarchyProvider {
   constructor(index, projectManager = null) {
     this.index = index;
@@ -236,12 +246,15 @@ class HdlHierarchyProvider {
     const getKidsFor = (unitName) =>
       childrenOf.get(unitName) || childrenOf.get((unitName || '').toLowerCase()) || [];
 
-    const hasSubmodules = (unitName) => {
-      const kids = getKidsFor(unitName).filter(k =>
-        unitByName.has(k.childType) || unitByName.has(k.childType.toLowerCase())
-      );
-      return kids.length > 0;
-    };
+    // Interfaces, classes, functions etc. look like instances to the indexer but are not modules.
+    const otherSymbols = new Set(this.index.getAllSymbols()
+      .filter(s => ['interface', 'program', 'class', 'typedef', 'function', 'task', 'macro'].includes(s.kind))
+      .map(s => s.name));
+    const isMissing = k => !otherSymbols.has(k.childType) && /\.(v|vh|sv|svh|vl|vhd|vhdl|vho|vht)$/i.test(k.parentFile || '');
+
+    const hasSubmodules = (unitName) => getKidsFor(unitName).some(k =>
+      unitByName.has(k.childType) || unitByName.has(k.childType.toLowerCase()) || isMissing(k)
+    );
 
     if (!element) {
       const selectedTop = this.getTopModule();
@@ -301,7 +314,10 @@ class HdlHierarchyProvider {
       if (seen.has(key)) continue;
       seen.add(key);
       const def = unitByName.get(k.childType) || unitByName.get(k.childType.toLowerCase());
-      if (!def) continue; // skip interface instances in module hierarchy
+      if (!def) {
+        if (isMissing(k)) nodes.push(missingModuleNode(k));
+        continue;
+      }
       nodes.push(new HierarchyNode(
         k.instName,
         def.name,

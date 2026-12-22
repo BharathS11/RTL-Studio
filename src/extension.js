@@ -4,7 +4,7 @@ const vscode = require('vscode');
 const path = require('path');
 const fs = require('fs');
 const { execFile } = require('child_process');
-const { elaborateModule, estimateGateStats, extractModuleName, findInstantiatedDut, isVhdlFile, collectProjectFiles } = require('./yosysRunner');
+const { elaborateModule, estimateGateStats, extractModuleName, findInstantiatedDut, isVhdlFile, collectProjectFiles, resolveDesignClosure } = require('./yosysRunner');
 const { generateVhdlBlackboxStubs } = require('./vhdlStubGen');
 const { ArtifactCache, computeFilesHash } = require('./artifactCache');
 const { extractFsm, detectFsmVariables, computeFsmDotLayout } = require('./fsmExtractor');
@@ -144,6 +144,20 @@ function getActiveProjectVhdlFiles(pm) {
     for (const f of pm.getProjectSourceFiles()) addIfVhdl(f);
   }
   return out;
+}
+
+/**
+ * Verilog/SystemVerilog files where a module missing from the opened file's own folder
+ * may be defined: the active project's sources, or the whole index without a project.
+ */
+function getModuleSearchFiles(pm) {
+  const files = [];
+  if (pm && typeof pm.getProjectSourceFiles === 'function') files.push(...pm.getProjectSourceFiles());
+  if (pm && typeof pm.getResolvedLibraryFiles === 'function') {
+    files.push(...pm.getResolvedLibraryFiles().map(f => f.absPath));
+  }
+  if (files.length === 0 && activeHdlIndex) files.push(...activeHdlIndex.fileData.keys());
+  return files.filter(f => f && !isVhdlFile(f));
 }
 
 /**
@@ -617,6 +631,7 @@ async function loadAndRenderFsm(context, filePath, text, stateVar, language, ran
 }
 
 function getWebviewHtml(context, webview) {
+  const routerUri = webview.asWebviewUri(vscode.Uri.joinPath(context.extensionUri, 'media', 'archRouter.js'));
   const scriptUri = webview.asWebviewUri(vscode.Uri.joinPath(context.extensionUri, 'media', 'webview.js'));
   const styleUri = webview.asWebviewUri(vscode.Uri.joinPath(context.extensionUri, 'media', 'webview.css'));
   const nonce = Math.random().toString(36).slice(2) + Date.now().toString(36);
@@ -653,6 +668,8 @@ function getWebviewHtml(context, webview) {
     </div>
     <div id="controls">
       <input id="searchBox" type="text" placeholder="Search blocks, nets, ports..." />
+      <button id="btnArch" title="Block level only: submodules and how they connect, without gates">Architecture</button>
+      <button id="btnLogic" class="hidden" title="Show or hide the registers and logic written in this module itself">Show logic</button>
       <button id="btnStats" title="Show Yosys / GHDL cell and gate count statistics">Stats</button>
       <button id="btnClkRst" title="Toggle clock/reset nets">Hide clk/rst</button>
       <button id="btnFit" title="Fit diagram to view">Fit</button>
@@ -662,6 +679,7 @@ function getWebviewHtml(context, webview) {
       <button id="btnExport" title="Save SVG">Export SVG</button>
     </div>
   </div>
+  <div id="blackboxBar" class="hidden"></div>
   <div id="canvasWrap">
     <div id="loadingOverlay" class="hidden">Elaborating RTL with Yosys read_slang…</div>
     <aside id="statsDrawer" class="hidden" aria-label="Design Statistics">
@@ -679,6 +697,7 @@ function getWebviewHtml(context, webview) {
     <span id="inspectorText">Click any block, port, or net to jump to its source code. Double-click a submodule to dive in.</span>
     <button id="btnGoToDef" class="hidden">Open Submodule Definition</button>
   </div>
+  <script nonce="${nonce}" src="${routerUri}"></script>
   <script nonce="${nonce}" src="${scriptUri}"></script>
 </body>
 </html>`;
@@ -692,14 +711,17 @@ function isEmptySchematicGraph(g) {
   );
 }
 
-function computeSchematicCacheKey({ targetFile, modName, standards, toolArgs, toolchain, extraVhdlFiles = [] }) {
+function computeSchematicCacheKey({ targetFile, modName, standards, toolArgs, toolchain, extraVhdlFiles = [], searchFiles = [] }) {
   const projFiles = collectProjectFiles(targetFile).files;
+  if (!isVhdlFile(targetFile)) {
+    projFiles.push(...resolveDesignClosure({ targetFile, topModule: modName, files: projFiles, searchFiles }).extraFiles);
+  }
   return computeFilesHash({
     kind: 'schematicGraph',
     topModule: modName,
     files: [...projFiles, ...extraVhdlFiles],
     extra: {
-      schemaVersion: 2,
+      schemaVersion: 13,
       targetFile: path.resolve(targetFile),
       standards,
       toolArgs,
@@ -779,8 +801,11 @@ async function loadAndRenderModule(context, targetFile, topModule, mode = 'push'
 
       if (!currentGraph) return;
 
+      // Merged blocks and connections exist only in the architecture views.
+      const findIn = (list, id) => [currentGraph, currentGraph && currentGraph.architecture, currentGraph && currentGraph.architectureWithLogic]
+        .filter(Boolean).flatMap(g => g[list]).find(x => x.id === id);
       if (msg.type === 'selectBlock') {
-        const block = currentGraph.blocks.find(b => b.id === msg.id);
+        const block = findIn('blocks', msg.id);
         if (!block) return;
         const loc = (block.src && block.src[0]) || block.defSrc || currentGraph.moduleSrc;
         await revealSourceLocation(loc, block.displayName, block.isSubmodule);
@@ -790,27 +815,37 @@ async function loadAndRenderModule(context, targetFile, topModule, mode = 'push'
         const loc = block.defSrc || (block.src && block.src[0]);
         await revealSourceLocation(loc, block.type, false);
       } else if (msg.type === 'selectNet') {
-        const net = currentGraph.nets.find(n => n.id === msg.id);
+        const net = findIn('nets', msg.id);
         if (!net) return;
         let loc = net.src && net.src[0];
         if (!loc && net.driver) {
           if (net.driver.isTopPort) {
-            const p = currentGraph.topPorts.find(tp => tp.id === net.driver.nodeId);
+            const p = findIn('topPorts', net.driver.nodeId);
             loc = p && p.src && p.src[0];
           } else {
-            const b = currentGraph.blocks.find(bl => bl.id === net.driver.nodeId);
+            const b = findIn('blocks', net.driver.nodeId);
             loc = b && b.src && b.src[0];
           }
         }
         await revealSourceLocation(loc || currentGraph.moduleSrc, net.name, false);
       } else if (msg.type === 'selectPort') {
-        const port = currentGraph.topPorts.find(p => p.id === msg.id);
+        const port = findIn('topPorts', msg.id);
         if (!port) return;
         const loc = (port.src && port.src[0]) || currentGraph.moduleSrc;
         await revealSourceLocation(loc, port.name, false);
       } else if (msg.type === 'diveSubmodule') {
         const block = currentGraph.blocks.find(b => b.id === msg.id);
         if (!block || !block.isSubmodule) return;
+        if (block.isBlackbox && block.blackboxReason !== 'excluded') {
+          vscode.window.showInformationMessage(
+            `'${block.type}' is a black box: ${block.blackboxReason === 'vendor'
+              ? 'it is an FPGA primitive.'
+              : block.blackboxReason === 'stub'
+                ? 'the project only contains an empty stub for it.'
+                : 'no source for it was found. Add its folder under RTL Source Folders to see inside.'}`
+          );
+          return;
+        }
         const subFile = (block.defSrc && block.defSrc.file) || currentTargetFile;
         // GHDL names elaborated submodule modules `<entity>_B<arch>`, which is not a
         // valid elaboration target; use the entity declared in the submodule file.
@@ -851,6 +886,12 @@ async function loadAndRenderModule(context, targetFile, topModule, mode = 'push'
           const toolArgs = getToolArgs(activeProjectManager);
           const yosysPath = getYosysPath();
           const projFiles = collectProjectFiles(currentTargetFile).files;
+          const searchFiles = getModuleSearchFiles(activeProjectManager);
+          if (!isVhdlFile(currentTargetFile)) {
+            projFiles.push(...resolveDesignClosure({
+              targetFile: currentTargetFile, topModule: reqMod, files: projFiles, searchFiles
+            }).extraFiles);
+          }
           const extraVhdlFiles = !isVhdlFile(currentTargetFile)
             ? getActiveProjectVhdlFiles(activeProjectManager)
             : [];
@@ -870,7 +911,9 @@ async function loadAndRenderModule(context, targetFile, topModule, mode = 'push'
               logger: activeLogger,
               languageStandards: standards,
               toolArgs,
-              extraVhdlFiles
+              extraVhdlFiles,
+              searchFiles,
+              slangPath: getToolchain().slang
             });
             cache.set(gateCacheKey, gateStats);
           } else if (activeLogger) {
@@ -908,6 +951,7 @@ async function loadAndRenderModule(context, targetFile, topModule, mode = 'push'
   const extraVhdlFiles = !isVhdlFile(targetFile)
     ? getActiveProjectVhdlFiles(activeProjectManager)
     : [];
+  const searchFiles = getModuleSearchFiles(activeProjectManager);
   const cache = getArtifactCache(context);
   const graphCacheKey = computeSchematicCacheKey({
     targetFile,
@@ -915,7 +959,8 @@ async function loadAndRenderModule(context, targetFile, topModule, mode = 'push'
     standards,
     toolArgs,
     toolchain,
-    extraVhdlFiles
+    extraVhdlFiles,
+    searchFiles
   });
 
   let cachedGraph = mode !== 'reload' ? (graphCache.get(graphCacheKey) || cache.get(graphCacheKey)) : null;
@@ -937,7 +982,8 @@ async function loadAndRenderModule(context, targetFile, topModule, mode = 'push'
         toolchain,
         languageStandards: standards,
         toolArgs,
-        extraVhdlFiles
+        extraVhdlFiles,
+        searchFiles
       });
       if (!isEmptySchematicGraph(graph)) {
         graphCache.set(graphCacheKey, graph);
@@ -1007,12 +1053,14 @@ function setStatusReady(hdlIndex) {
 
 let activeLogger = null;
 let activeProjectManager = null;
+let activeHdlIndex = null;
 let activeLspManager = null;
 let activeMcpServer = null;
 let activeWcpClient = null;
 
 function activate(context) {
   const hdlIndex = new HdlProjectIndex();
+  activeHdlIndex = hdlIndex;
   const primaryRoot = (vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders[0])
     ? vscode.workspace.workspaceFolders[0].uri.fsPath
     : '';
@@ -1258,13 +1306,15 @@ function activate(context) {
         try {
           const standards = projectManager.getEffectiveLanguageStandardsForFile(file);
           const vhFiles = !isVhdlFile(file) ? extraVhdlFiles : [];
+          const searchFiles = getModuleSearchFiles(projectManager);
           const key = computeSchematicCacheKey({
             targetFile: file,
             modName: moduleName,
             standards,
             toolArgs,
             toolchain,
-            extraVhdlFiles: vhFiles
+            extraVhdlFiles: vhFiles,
+            searchFiles
           });
           const g = await elaborateModule({
             yosysPath: toolchain.yosys,
@@ -1274,7 +1324,8 @@ function activate(context) {
             toolchain,
             languageStandards: standards,
             toolArgs,
-            extraVhdlFiles: vhFiles
+            extraVhdlFiles: vhFiles,
+            searchFiles
           });
           if (!isEmptySchematicGraph(g)) {
             graphCache.set(key, g);
@@ -3251,7 +3302,7 @@ function activate(context) {
             blockCount: (currentGraph.blocks || []).length,
             netCount: (currentGraph.nets || []).length,
             ports: (currentGraph.topPorts || []).slice(0, args.maxItems || 100),
-            blocks: (currentGraph.blocks || []).slice(0, args.maxItems || 100).map(b => ({ id: b.id, name: b.displayName || b.name, type: b.type, isSubmodule: Boolean(b.isSubmodule) }))
+            blocks: (currentGraph.blocks || []).slice(0, args.maxItems || 100).map(b => ({ id: b.id, name: b.displayName || b.name, type: b.type, isSubmodule: Boolean(b.isSubmodule), isBlackbox: Boolean(b.isBlackbox) }))
           };
         }
         return { moduleName: target, cached: false, message: 'Open the schematic for this module first to inspect its summary.' };

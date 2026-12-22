@@ -586,6 +586,9 @@ function generateVhdlBlackboxStubs({ targetFile, svFiles, extraVhdlFiles = [] })
 }
 
 module.exports = {
+  SV_KEYWORDS,
+  stripSvComments,
+  findMatchingParen,
   collectMixedVhdlFiles,
   extractVhdlConstants,
   parseVhdlEntities,

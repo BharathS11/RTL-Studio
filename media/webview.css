@@ -256,6 +256,59 @@ button:disabled {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
+/* Modules without source: solid black boxes */
+.block-group.blackbox .block-body {
+  fill: #000000;
+  stroke: #8c8c8c;
+}
+
+.block-group.blackbox .block-header {
+  fill: #000000;
+}
+
+.block-group.blackbox .block-title,
+.block-group.blackbox .pin-label {
+  fill: #ffffff;
+}
+
+.block-group.blackbox .block-subtitle {
+  fill: #b8b8b8;
+}
+
+#blackboxBar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 58px;
+  overflow-y: auto;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--vscode-panel-border, #3c3c3c);
+  flex-shrink: 0;
+}
+
+.blackbox-chip {
+  background: #000000;
+  color: #ffffff;
+  border: 1px solid #8c8c8c;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+}
+
+/* Architecture overview */
+.block-group.logic-cluster .block-body {
+  fill: #2a2a2e;
+  stroke: #8a8a94;
+}
+
+.block-group.logic-cluster .block-header {
+  fill: #3a3a42;
+}
+
+.block-group.logic-cluster .block-subtitle {
+  fill: #c4c4cc;
+}
+
 /* SystemVerilog Interface bus blocks (Testbench view) */
 .block-group.iface-block .block-body {
   fill: #1b2d2b;
@@ -455,9 +508,62 @@ button:disabled {
   stroke-width: 2.3;
 }
 
+.net-wire.bundle {
+  stroke-width: 3.2;
+}
+
+.net-wire.indirect {
+  stroke-width: 1.3;
+  stroke-dasharray: 7 4;
+  opacity: 0.6;
+}
+
+/* Connections through logic stay quiet until they are hovered or selected */
+.indirect-net .net-label {
+  display: none;
+}
+
+.indirect-net:hover .net-label,
+.indirect-net.selected .net-label,
+.indirect-net.connected .net-label {
+  display: inline;
+}
+
+.net-group:hover .net-wire.indirect,
+.net-group.selected .net-wire.indirect,
+.net-group.connected .net-wire.indirect {
+  opacity: 1;
+}
+
 .net-wire.clkrst {
   stroke: #566378;
   stroke-dasharray: 4 3;
+}
+
+.net-junction {
+  fill: #7a869a;
+}
+
+.net-group:hover .net-junction,
+.net-group.selected .net-junction {
+  fill: #ffd166;
+}
+
+.net-group.connected .net-junction {
+  fill: #4fc1ff;
+}
+
+.net-wire.whole,
+.net-group:hover .net-wire.branch,
+.net-group.selected .net-wire.branch,
+.net-group.connected .net-wire.branch {
+  display: none;
+}
+
+.net-group:hover .net-wire.whole,
+.net-group.selected .net-wire.whole,
+.net-group.connected .net-wire.whole {
+  display: inline;
 }
 
 .net-group:hover .net-wire {

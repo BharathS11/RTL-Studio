@@ -39,7 +39,7 @@ test('extension.js separates console-only runTestbench from waveform-generating 
   assert.ok(extSrc.includes("executeTestbench(node, { generateWaveform: true })"));
   assert.ok(extSrc.includes("traceFlags: ['--trace-fst']"));
   assert.ok(extSrc.includes("traceFlags: ['--trace']"));
-  assert.ok(extSrc.includes('schemaVersion: 2'), 'schematic cache key must include schemaVersion to invalidate stale empty graphs');
+  assert.ok(extSrc.includes('schemaVersion: 13'), 'schematic cache key must include schemaVersion to invalidate stale empty graphs');
   assert.ok(extSrc.includes('if (isEmptySchematicGraph(cachedGraph)) cachedGraph = null;'), 'empty cached graphs must be ignored');
   assert.ok(extSrc.includes('await rebuildSchematicCache();'), 'Re-index HDL Workspace must clear and rebuild the schematic cache');
   assert.ok(extSrc.includes('cache.clear();'), 'rebuildSchematicCache must clear the persistent disk cache');

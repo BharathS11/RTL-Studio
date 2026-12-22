@@ -113,6 +113,26 @@ function getModportDirection(ifaceMember, modportName) {
   return outCnt > inCnt ? 'output' : 'input';
 }
 
+/** Lift members of generate blocks to the module level, naming them by hierarchical path. */
+function flattenGenerateMembers(members, prefix = '') {
+  const out = [];
+  for (const m of members || []) {
+    if (m.kind === 'GenerateBlockArray') {
+      for (const g of m.members || []) {
+        if (g.kind !== 'GenerateBlock' || g.isUninstantiated) continue;
+        const loopVar = (g.members || []).find(x => x.kind === 'Parameter' && x.isLocal);
+        const index = loopVar ? loopVar.value : g.constructIndex;
+        out.push(...flattenGenerateMembers(g.members, `${prefix}${m.name}[${index}].`));
+      }
+    } else if (m.kind === 'GenerateBlock') {
+      if (!m.isUninstantiated) out.push(...flattenGenerateMembers(m.members, m.name ? `${prefix}${m.name}.` : prefix));
+    } else {
+      out.push(prefix && m.name ? { ...m, name: prefix + m.name } : m);
+    }
+  }
+  return out;
+}
+
 /**
  * Build a viewer-compatible schematic graph from `slang --ast-json` output.
  * Supports non-synthesizable SystemVerilog testbenches, showing:
@@ -128,7 +148,7 @@ function buildTestbenchGraph(ast, topName, projectRoot, projectFiles, stubOrigin
     throw new Error(`Module '${topName}' not found in slang AST.`);
   }
 
-  const bodyMembers = topInst.body.members;
+  const bodyMembers = flattenGenerateMembers(topInst.body.members);
 
   // 1. Index top-level signals, interfaces, module instances, and subroutines
   const topVars = new Map(); // name -> { addr, name, width, src }

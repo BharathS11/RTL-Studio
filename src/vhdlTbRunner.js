@@ -311,6 +311,7 @@ function elaborateVhdlTestbench({ targetFile, topModule, files, projectRoot }) {
       symbolKind: 'submodule',
       src: makeSrc(absTarget, pos.line, pos.col),
       defSrc: entInfo ? makeSrc(entInfo.file, entInfo.line, entInfo.col)[0] : null,
+      ...(entInfo ? {} : { isBlackbox: true, blackboxReason: 'missing' }),
       inputs,
       outputs
     });

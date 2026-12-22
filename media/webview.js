@@ -11,6 +11,9 @@
   const inspectorText = document.getElementById('inspectorText');
   const btnGoToDef = document.getElementById('btnGoToDef');
   const btnClkRst = document.getElementById('btnClkRst');
+  const btnArch = document.getElementById('btnArch');
+  const btnLogic = document.getElementById('btnLogic');
+  const blackboxBar = document.getElementById('blackboxBar');
   const btnStats = document.getElementById('btnStats');
   const statsDrawer = document.getElementById('statsDrawer');
   const statsTitle = document.getElementById('statsTitle');
@@ -22,7 +25,12 @@
 
   const SVG_NS = 'http://www.w3.org/2000/svg';
 
-  let currentGraph = null;
+  let currentGraph = null; // the graph on screen: detailGraph or its architecture overview
+  let detailGraph = null;
+  let archMode = false;
+  // Show a module's own logic in the architecture overview; null picks what suits the module.
+  let archLogic = null;
+  let currentBreadcrumbs = [];
   let layoutState = null;
   let selectedKind = null;
   let selectedId = null;
@@ -50,6 +58,13 @@
   let transformRaf = 0;
   let interactingTimer = 0;
   let renderItems = []; // [{ el, minX, minY, maxX, maxY }]
+
+  const BLACKBOX_TEXT = {
+    missing: 'source not found',
+    vendor: 'FPGA primitive',
+    stub: 'empty stub only',
+    excluded: 'source did not compile'
+  };
 
   const OP_GLYPHS = {
     '$eq': '==',
@@ -499,26 +514,30 @@
     }
 
     // Submodule or generic RTL block card
+    if (b.instanceCount > 1) {
+      el('rect', { class: 'block-body stack-shadow', x: 8, y: 8, width: w, height: h }, g);
+      el('rect', { class: 'block-body stack-shadow', x: 4, y: 4, width: w, height: h }, g);
+    }
     el('rect', { class: 'block-body', x: 0, y: 0, width: w, height: h }, g);
     el('rect', { class: 'block-header', x: 0, y: 0, width: w, height: 32 }, g);
 
     const title = el('text', { class: 'block-title', x: 9, y: 14 }, g);
     title.textContent = b.displayName;
     const sub = el('text', { class: 'block-subtitle', x: 9, y: 26 }, g);
-    sub.textContent = b.isSubmodule ? b.type : `cell ${b.type}`;
+    sub.textContent = b.isSubmodule || b.symbolKind === 'logic_cluster' ? b.type : `cell ${b.type}`;
 
     b.inputs.forEach((pin, idx) => {
       const py = 34 + idx * 16 + 8;
       el('circle', { class: 'pin-dot in', cx: 0, cy: py, r: 3.2 }, g);
       const pt = el('text', { class: 'pin-label', x: 7, y: py + 3 }, g);
-      pt.textContent = pin.width > 1 ? `${pin.name}[${pin.width}]` : pin.name;
+      pt.textContent = pin.width > 1 ? `${pin.name}[${pin.width}]` : (pin.label || pin.name);
     });
 
     b.outputs.forEach((pin, idx) => {
       const py = 34 + idx * 16 + 8;
       el('circle', { class: 'pin-dot out', cx: w, cy: py, r: 3.2 }, g);
       const pt = el('text', { class: 'pin-label', x: w - 7, y: py + 3, 'text-anchor': 'end' }, g);
-      pt.textContent = pin.width > 1 ? `${pin.name}[${pin.width}]` : pin.name;
+      pt.textContent = pin.width > 1 ? `${pin.name}[${pin.width}]` : (pin.label || pin.name);
     });
   }
 
@@ -548,6 +567,7 @@
       const dropY = Math.max(y1, y2) + 18 + (channelSlot % 5) * 6;
       return {
         d: `M ${x1} ${y1} L ${midX} ${y1} L ${midX} ${dropY} L ${x2} ${dropY} L ${x2} ${y2}`,
+        pts: [[x1, y1], [midX, y1], [midX, dropY], [x2, dropY], [x2, y2]],
         midX: (midX + x2) / 2,
         midY: dropY
       };
@@ -557,6 +577,7 @@
       const midX = (x1 + x2) / 2 + frac * spread;
       return {
         d: `M ${x1} ${y1} L ${midX} ${y1} L ${midX} ${y2} L ${x2} ${y2}`,
+        pts: [[x1, y1], [midX, y1], [midX, y2], [x2, y2]],
         midX,
         midY: (y1 + y2) / 2
       };
@@ -566,10 +587,62 @@
       const detourY = Math.min(y1, y2) - 22 - (channelSlot % 8) * 8;
       return {
         d: `M ${x1} ${y1} L ${outX} ${y1} L ${outX} ${detourY} L ${inX} ${detourY} L ${inX} ${y2} L ${x2} ${y2}`,
+        pts: [[x1, y1], [outX, y1], [outX, detourY], [inX, detourY], [inX, y2], [x2, y2]],
         midX: (outX + inX) / 2,
         midY: detourY
       };
     }
+  }
+
+  /** Wires of a full schematic, keyed by net id. Moves blocks apart where wires need room. */
+  function routeSchematic(graph) {
+    const pin = (p) => {
+      const pos = layoutState.pinPos.get(`${p.nodeId}|${p.portName}`);
+      return pos && layoutState.nodeRects.has(p.nodeId) ? { node: p.nodeId, ...pos } : null;
+    };
+    const nets = [];
+    for (const net of graph.nets) {
+      const from = net.driver && pin(net.driver);
+      const sinks = net.sinks.map(pin).filter(Boolean);
+      if (from && sinks.length) nets.push({ id: net.id, from, sinks });
+    }
+    let widest = 0;
+    const { wires, shifts } = ArchRouter.routeColumns(layoutState.nodeRects, nets);
+    const { nodeRects, pinPos } = layoutState;
+    for (const [id, r] of nodeRects) nodeRects.set(id, { ...r, x: r.x + shifts.get(id) });
+    for (const p of graph.topPorts) {
+      const key = `${p.id}|${p.name}`;
+      if (pinPos.has(key)) pinPos.set(key, { ...pinPos.get(key), x: pinPos.get(key).x + shifts.get(p.id) });
+    }
+    for (const b of graph.blocks) if (nodeRects.has(b.id)) computeBlockPins(b, nodeRects.get(b.id), pinPos);
+    for (const dx of new Set(shifts.values())) widest = Math.max(widest, dx);
+    layoutState.width += widest;
+    return wires;
+  }
+
+  /** Corner points for every connection of an architecture overview, keyed `netId|sinkIndex`. */
+  function routeArchitecture(graph, rects) {
+    const wires = [];
+    const portH = id => (graph.topPorts.some(p => p.id === id) ? layoutState.nodeRects.get(id).h : 0);
+    for (const net of graph.nets) {
+      if (!net.driver) continue;
+      const from = layoutState.pinPos.get(`${net.driver.nodeId}|${net.driver.portName}`);
+      if (!from) continue;
+      net.sinks.forEach((sink, i) => {
+        const to = layoutState.pinPos.get(`${sink.nodeId}|${sink.portName}`);
+        if (to && from.side !== 'bottom' && to.side !== 'bottom') {
+          wires.push({
+            key: `${net.id}|${i}`,
+            // Only the same signals drawn in the same style may share a line.
+            net: `${net.driver.nodeId}|${[...(net.aliases || [net.name])].sort().join()}|${Boolean(net.isIndirect)}`,
+            from: { ...from, portH: portH(net.driver.nodeId) },
+            to: { ...to, portH: portH(sink.nodeId) }
+          });
+        }
+      });
+    }
+    ArchRouter.fanOut(wires);
+    return ArchRouter.routeAll(rects, wires);
   }
 
   function renderBreadcrumbs(crumbs) {
@@ -595,6 +668,7 @@
 
   function updateInspector(kind, id) {
     btnGoToDef.classList.add('hidden');
+    inspectorText.title = '';
     if (!currentGraph || !kind || !id) {
       const modeTag = currentGraph && currentGraph.isTestbench ? ' [Testbench / Behavioral View]' : '';
       inspectorText.textContent = `${currentGraph ? currentGraph.moduleName + modeTag : ''} — Click any block, gate, port, or net to focus its source code. Double-click a submodule/DUT to dive in.`;
@@ -605,7 +679,10 @@
       const b = currentGraph.blocks.find(x => x.id === id);
       if (!b) return;
       const loc = (b.src && b.src[0]) ? `${b.src[0].file.split('/').pop()}:${b.src[0].startLine}` : 'no src';
-      inspectorText.textContent = `Block: ${b.displayName} (${b.type}) — ${b.inputs.length} in / ${b.outputs.length} out — ${loc}`;
+      const boxNote = b.isBlackbox
+        ? ` — BLACK BOX (${BLACKBOX_TEXT[b.blackboxReason] || 'no source'}${b.blackboxReason === 'missing' ? '; pin directions inferred' : ''})`
+        : '';
+      inspectorText.textContent = `Block: ${b.displayName} (${b.type})${boxNote} — ${b.inputs.length} in / ${b.outputs.length} out — ${loc}`;
       if (b.isSubmodule && b.defSrc) {
         btnGoToDef.classList.remove('hidden');
         btnGoToDef.onclick = () => vscode.postMessage({ type: 'openBlockDefinition', id: b.id });
@@ -614,13 +691,21 @@
       const n = currentGraph.nets.find(x => x.id === id);
       if (!n) return;
       const loc = (n.src && n.src[0]) ? `${n.src[0].file.split('/').pop()}:${n.src[0].startLine}` : '';
+      if (n.isBundle) {
+        const list = sigs => sigs.map(x => (x.width > 1 ? `${x.name}[${x.width}]` : x.name)).join(', ');
+        inspectorText.textContent = `Connection${n.isIndirect ? ' through logic' : ''}: ${list(n.signals)}${n.returns.length ? ` — returning: ${list(n.returns)}` : ''}`;
+        inspectorText.title = inspectorText.textContent;
+        return;
+      }
       const drv = n.driver ? `${n.driver.nodeId.replace(/^(cell|port):/, '')}.${n.driver.portName}` : '?';
       inspectorText.textContent = `Net: ${n.name} [${n.width}b] — driver: ${drv} → ${n.sinks.length} sink(s)${loc ? ' — ' + loc : ''}`;
     } else if (kind === 'port') {
       const p = currentGraph.topPorts.find(x => x.id === id);
       if (!p) return;
       const loc = (p.src && p.src[0]) ? `${p.src[0].file.split('/').pop()}:${p.src[0].startLine}` : '';
-      inspectorText.textContent = `Port (${p.direction}): ${p.name} [${p.width}b]${loc ? ' — ' + loc : ''}`;
+      inspectorText.textContent = p.members
+        ? `Ports: ${p.members.join(', ')}`
+        : `Port (${p.direction}): ${p.name} [${p.width}b]${loc ? ' — ' + loc : ''}`;
     }
   }
 
@@ -698,6 +783,12 @@
       targetBox = layoutState && layoutState.netBounds.get(id);
     }
 
+    // Labels have their own layer; dim those whose wire is dimmed.
+    viewport.querySelectorAll('#labelsLayer .net-label').forEach(label => {
+      const wire = viewport.querySelector(`.net-group[data-id="${CSS.escape(label.dataset.net)}"]`);
+      label.classList.toggle('dimmed', Boolean(wire && wire.classList.contains('dimmed')));
+    });
+
     updateInspector(kind, id);
     if (panTo && targetBox) {
       focusBounds(targetBox);
@@ -723,6 +814,62 @@
     btnClkRst.textContent = hideClkRst ? 'Show clk/rst' : 'Hide clk/rst';
   }
 
+  /** A module that computes something itself is not explained by its submodules alone. */
+  function showsLogic() {
+    const { architecture, architectureWithLogic } = detailGraph;
+    if (!architecture || !architectureWithLogic) return Boolean(architectureWithLogic);
+    return archLogic === null ? Boolean(architectureWithLogic.isDatapath) : archLogic;
+  }
+
+  /** Switch between the full schematic and the architecture overview of the same module. */
+  function showGraph() {
+    const overview = archMode && (showsLogic() ? detailGraph.architectureWithLogic : detailGraph.architecture);
+    renderGraph(overview ? { ...overview, stats: detailGraph.stats, gateStats: detailGraph.gateStats } : detailGraph, currentBreadcrumbs);
+  }
+
+  function updateArchButton() {
+    if (!btnArch) return;
+    const available = Boolean(detailGraph && (detailGraph.architecture || detailGraph.architectureWithLogic));
+    btnArch.disabled = !available;
+    btnArch.classList.toggle('active-toggle', archMode && available);
+    if (btnLogic) {
+      btnLogic.classList.toggle('hidden', !(archMode && available && detailGraph.architecture));
+      btnLogic.classList.toggle('active-toggle', available && showsLogic());
+      btnLogic.textContent = available && showsLogic() ? 'Hide logic' : 'Show logic';
+    }
+  }
+
+  /** List the black boxes of this module; clicking a name cycles through its instances. */
+  function renderBlackboxBar() {
+    if (!blackboxBar) return;
+    const byType = new Map();
+    for (const b of currentGraph.blocks) {
+      if (!b.isBlackbox) continue;
+      if (!byType.has(b.type)) byType.set(b.type, { reason: b.blackboxReason, ids: [], count: 0 });
+      const entry = byType.get(b.type);
+      entry.ids.push(b.id);
+      entry.count += b.instanceCount || 1;
+    }
+    blackboxBar.innerHTML = '';
+    blackboxBar.classList.toggle('hidden', byType.size === 0);
+    if (byType.size === 0) return;
+    const label = document.createElement('span');
+    label.textContent = 'Black boxes:';
+    blackboxBar.appendChild(label);
+    for (const [type, entry] of byType) {
+      let next = 0;
+      const chip = document.createElement('button');
+      chip.className = 'blackbox-chip';
+      chip.textContent = entry.count > 1 ? `${type} ×${entry.count}` : type;
+      chip.title = BLACKBOX_TEXT[entry.reason] || 'no source';
+      chip.addEventListener('click', () => {
+        selectElement('block', entry.ids[next], { notifyExtension: false, panTo: true, pulse: true });
+        next = (next + 1) % entry.ids.length;
+      });
+      blackboxBar.appendChild(chip);
+    }
+  }
+
   function renderGraph(graph, breadcrumbs) {
     currentGraph = graph;
     selectedKind = null;
@@ -734,10 +881,18 @@
     layoutState = buildLayoutState(graph);
 
     const netsLayer = el('g', { id: 'netsLayer' }, viewport);
+    const labelsLayer = el('g', { id: 'labelsLayer' }, viewport);
     const nodesLayer = el('g', { id: 'nodesLayer' }, viewport);
 
     // 1. Render Nets
     const totalNets = graph.nets.length;
+    const wiring = graph.isArchitecture ? null : routeSchematic(graph);
+    const stacks = new Set(graph.blocks.filter(b => b.instanceCount > 1).map(b => b.id));
+    // A stack of repeated instances is drawn 8px larger than its front card.
+    const rects = [...layoutState.nodeRects].map(([id, r]) => (stacks.has(id) ? { ...r, w: r.w + 8, h: r.h + 8 } : r));
+    const routes = graph.isArchitecture ? routeArchitecture(graph, rects) : null;
+    const labels = [];
+    const drawn = [];
     graph.nets.forEach((net, netIndex) => {
       if (!net.driver) return;
       const srcPos = layoutState.pinPos.get(`${net.driver.nodeId}|${net.driver.portName}`);
@@ -750,30 +905,48 @@
       el('title', {}, g).textContent = `${net.name} [${net.width}b]`;
 
       let minX = srcPos.x, maxX = srcPos.x, minY = srcPos.y, maxY = srcPos.y;
-      let badgePlaced = false;
+      let badgeRoute = null;
+      const wireCls = 'net-wire' + (net.width > 1 ? ' bus' : '') + (net.isIndirect ? ' indirect' : net.isBundle && net.width > 1 ? ' bundle' : '') + (net.isClkRst ? ' clkrst' : '');
+      const include = (pts) => {
+        for (const [x, y] of pts) {
+          minX = Math.min(minX, x);
+          maxX = Math.max(maxX, x);
+          minY = Math.min(minY, y);
+          maxY = Math.max(maxY, y);
+        }
+      };
 
-      net.sinks.forEach((sink, sIdx) => {
+      const wire = wiring && wiring.get(net.id);
+      if (wire) {
+        // A single path, so that a highlight glows as one line.
+        const d = wire.segments.map(pts => ArchRouter.pathOf(pts)).join(' ');
+        el('path', { class: 'net-hit', d }, g);
+        el('path', { class: wireCls, d }, g);
+        for (const [cx, cy] of wire.dots) el('circle', { class: 'net-junction', cx, cy, r: 2.6 }, g);
+        wire.segments.forEach(include);
+        const length = ([a, b]) => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]);
+        badgeRoute = { runs: wire.segments.slice().sort((p, q) => Number(q[0][1] === q[1][1]) - Number(p[0][1] === p[1][1]) || length(q) - length(p)) };
+      }
+
+      if (!wiring) net.sinks.forEach((sink, sIdx) => {
         const dstPos = layoutState.pinPos.get(`${sink.nodeId}|${sink.portName}`);
         if (!dstPos) return;
-        const route = routeWire(srcPos, dstPos, (netIndex + sIdx) % 16, Math.min(16, totalNets));
+        const pts = routes && routes.get(`${net.id}|${sIdx}`);
+        const route = pts
+          ? { d: ArchRouter.pathOf(pts), pts }
+          : routeWire(srcPos, dstPos, (netIndex + sIdx) % 16, Math.min(16, totalNets));
 
-        minX = Math.min(minX, srcPos.x, dstPos.x, route.midX);
-        maxX = Math.max(maxX, srcPos.x, dstPos.x, route.midX);
-        minY = Math.min(minY, srcPos.y, dstPos.y, route.midY);
-        maxY = Math.max(maxY, srcPos.y, dstPos.y, route.midY);
-
+        include(route.pts);
         el('path', { class: 'net-hit', d: route.d }, g);
-        const wireCls = 'net-wire' + (net.width > 1 ? ' bus' : '') + (net.isClkRst ? ' clkrst' : '');
-        el('path', { class: wireCls, d: route.d }, g);
+        const shared = pts && net.isClkRst ? drawn.filter(d => d.trunk === net.name).map(d => d.pts) : [];
+        const branch = shared.length ? ArchRouter.branchOf(pts, shared) : pts;
+        // Branches of one clock draw their common part once; the full line of a branch
+        // only appears when it is highlighted.
+        el('path', { class: wireCls + (branch !== pts ? ' whole' : ''), d: route.d }, g);
+        if (branch !== pts) el('path', { class: `${wireCls} branch`, d: ArchRouter.pathOf(branch) }, g);
 
-        if (!badgePlaced && net.width > 1) {
-          badgePlaced = true;
-          const label = `[${net.width}]`;
-          const bw = label.length * 5.6 + 6;
-          el('rect', { class: 'net-badge-bg', x: route.midX - bw / 2, y: route.midY - 7, width: bw, height: 14 }, g);
-          const bt = el('text', { class: 'net-badge-text', x: route.midX, y: route.midY + 3, 'text-anchor': 'middle' }, g);
-          bt.textContent = label;
-        }
+        if (!badgeRoute) badgeRoute = route;
+        drawn.push({ id: net.id, pts: route.pts, trunk: net.isClkRst ? net.name : null });
       });
 
       layoutState.netBounds.set(net.id, {
@@ -782,6 +955,7 @@
         width: Math.max(40, maxX - minX),
         height: Math.max(40, maxY - minY)
       });
+      if (badgeRoute && (net.width > 1 || net.isBundle) && !net.isClkRst) labels.push({ net, g, runs: badgeRoute.runs || [badgeRoute.pts] });
       renderItems.push({ el: g, minX, minY, maxX, maxY });
 
       g.addEventListener('click', (e) => {
@@ -790,6 +964,32 @@
       });
     });
 
+    // Labels go where they cover neither a block nor another label. Direct connections
+    // pick first; a label without a free spot is left out (hover or click shows the name).
+    const placed = [];
+    labels.sort((a, b) => Number(Boolean(a.net.isIndirect)) - Number(Boolean(b.net.isIndirect)));
+    for (const { net, g, runs } of labels) {
+      const label = net.isIndirect ? net.name : net.isBundle ? `${net.name} · ${net.width}b` : `[${net.width}]`;
+      const others = graph.isArchitecture ? drawn.filter(d => d.id !== net.id).map(d => d.pts) : [];
+      let box = null;
+      for (const pts of runs) {
+        box = ArchRouter.placeLabel(pts, label.length * 5.6 + 6, 14, rects, placed, others);
+        if (box) break;
+      }
+      if (!box) continue;
+      if (!net.isIndirect) placed.push(box);
+      // Labels sit above all wires, except those that only show up with their own wire.
+      const lg = el('g', { class: 'net-label', 'data-net': net.id }, net.isIndirect ? g : labelsLayer);
+      if (!net.isIndirect) {
+        lg.addEventListener('click', (e) => {
+          e.stopPropagation();
+          selectElement('net', net.id, { notifyExtension: true, panTo: false });
+        });
+      }
+      el('rect', { class: 'net-badge-bg', x: box.x, y: box.y, width: box.w, height: box.h }, lg);
+      el('text', { class: 'net-badge-text', x: box.x + box.w / 2, y: box.y + 10, 'text-anchor': 'middle' }, lg).textContent = label;
+      if (net.isIndirect) g.classList.add('indirect-net');
+    }
     // 2. Render Yosys-style Port Flags (inputs on left, outputs on right)
     for (const p of graph.topPorts) {
       const r = layoutState.nodeRects.get(p.id);
@@ -827,13 +1027,17 @@
         ? ' iface-block'
         : b.symbolKind === 'tb_block'
           ? ' tb-block'
-          : (b.isSubmodule ? ' submodule' : ' primitive');
+          : b.symbolKind === 'logic_cluster'
+            ? ' logic-cluster' + (b.instanceCount > 1 ? ' stacked' : '')
+            : (b.isSubmodule ? ' submodule' : ' primitive') + (b.isBlackbox ? ' blackbox' : '') + (b.instanceCount > 1 ? ' stacked' : '');
       const g = el('g', {
         class: 'block-group' + extraCls,
         'data-id': b.id,
         transform: `translate(${r.x}, ${r.y})`
       }, nodesLayer);
-      el('title', {}, g).textContent = `${b.displayName} : ${b.type}` + (b.isSubmodule ? ' (double-click to open)' : '');
+      el('title', {}, g).textContent = `${b.displayName} : ${b.type}` + (b.isBlackbox
+        ? ` (black box: ${BLACKBOX_TEXT[b.blackboxReason] || 'no source'})`
+        : b.isSubmodule ? ' (double-click to open)' : '');
 
       drawBlockShape(b, r, g);
       renderItems.push({ el: g, minX: r.x, minY: r.y, maxX: r.x + r.w, maxY: r.y + r.h });
@@ -852,6 +1056,8 @@
     }
 
     applyClkRstFilter();
+    updateArchButton();
+    renderBlackboxBar();
     loadingOverlay.classList.add('hidden');
     updateInspector(null, null);
     gateStatsLoading = false;
@@ -1162,6 +1368,21 @@
     if (canGoForward) vscode.postMessage({ type: 'goForward' });
   });
 
+  if (btnArch) {
+    btnArch.addEventListener('click', () => {
+      if (!detailGraph || !(detailGraph.architecture || detailGraph.architectureWithLogic)) return;
+      archMode = !archMode;
+      showGraph();
+    });
+  }
+
+  if (btnLogic) {
+    btnLogic.addEventListener('click', () => {
+      archLogic = !showsLogic();
+      showGraph();
+    });
+  }
+
   btnClkRst.addEventListener('click', () => {
     hideClkRst = !hideClkRst;
     applyClkRstFilter();
@@ -1308,14 +1529,26 @@
       btnBack.disabled = !canGoBack;
       btnForward.disabled = !canGoForward;
       if (typeof msg.hideClkRst === 'boolean') hideClkRst = msg.hideClkRst;
-      renderGraph(msg.graph, msg.breadcrumbs);
+      if (!detailGraph || detailGraph.moduleName !== msg.graph.moduleName) archLogic = null;
+      detailGraph = msg.graph;
+      currentBreadcrumbs = msg.breadcrumbs || [msg.graph.moduleName];
+      showGraph();
     } else if (msg.type === 'focusElement') {
+      const onScreen = g => [...g.blocks, ...g.nets, ...g.topPorts].some(x => x.id === msg.id);
+      if (archMode && currentGraph && !onScreen(currentGraph)) {
+        // The overview hides gates and single nets: show the full schematic for them.
+        archMode = false;
+        showGraph();
+        requestAnimationFrame(() => requestAnimationFrame(() => selectElement(msg.kind, msg.id, { notifyExtension: false, panTo: true, pulse: true })));
+        return;
+      }
       selectElement(msg.kind, msg.id, { notifyExtension: false, panTo: true, pulse: true });
     } else if (msg.type === 'gateStatsResult') {
       gateStatsLoading = false;
       gateStatsError = '';
       if (currentGraph && (!msg.moduleName || msg.moduleName === currentGraph.moduleName)) {
         currentGraph.gateStats = msg.stats;
+        detailGraph.gateStats = msg.stats;
       }
       updateStatsUI();
     } else if (msg.type === 'gateStatsError') {
